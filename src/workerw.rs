@@ -308,7 +308,13 @@ pub fn wake_main_window() -> bool {
     };
     // SAFETY: the HWND belongs to this process and was found by title.
     unsafe {
+        let style = GetWindowLongW(hwnd, GWL_EXSTYLE);
+        if style & (WS_EX_LAYERED as i32) == 0 {
+            SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED as i32);
+        }
+        SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA);
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
     }
     true
 }

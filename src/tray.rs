@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
@@ -202,6 +203,12 @@ fn handle_command(
             Ok(mut engine) => match engine.stop_all() {
                 Ok(()) => {
                     exit_requested.store(true, Ordering::Release);
+                    let _ = thread::Builder::new()
+                        .name("livepaper-exit-watchdog".to_string())
+                        .spawn(|| {
+                            thread::sleep(Duration::from_secs(2));
+                            std::process::exit(0);
+                        });
                     if !crate::workerw::wake_main_window() {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                     }

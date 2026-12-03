@@ -141,7 +141,14 @@ impl App {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                 }
                 TrayUpdate::Status(status) => self.status = status,
-                TrayUpdate::Selected(path) => self.config.selected = Some(path),
+                TrayUpdate::Selected(path) => {
+                    self.config.selected = Some(path);
+                    if let Err(err) = self.config.save() {
+                        self.status = format!(
+                            "Fond appliqué, mais sauvegarde de la configuration impossible : {err}"
+                        );
+                    }
+                }
             }
         }
 
