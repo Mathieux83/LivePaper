@@ -1,0 +1,349 @@
+﻿{
+    "meta":  {
+                 "generated_at":  "2026-12-03T21:49:55.3856478+01:00",
+                 "media":  "video",
+                 "window":  "tray",
+                 "duration_seconds":  10,
+                 "interval_ms":  500,
+                 "warmup_seconds":  2,
+                 "logical_cores":  16,
+                 "livepaper_pid":  37380,
+                 "mpv_pid":  35336,
+                 "livepaper_version":  null,
+                 "gpu_counters_available":  true
+             },
+    "summary":  {
+                    "app_cpu_pct":  {
+                                        "avg":  6.24,
+                                        "max":  6.39,
+                                        "min":  6.06
+                                    },
+                    "app_ram_mb":  {
+                                       "avg":  99.03,
+                                       "max":  99.06,
+                                       "min":  99
+                                   },
+                    "app_gpu_pct":  {
+                                        "avg":  0,
+                                        "max":  0,
+                                        "min":  0
+                                    },
+                    "app_vram_mb":  {
+                                        "avg":  15.89,
+                                        "max":  15.89,
+                                        "min":  15.89
+                                    },
+                    "mpv_cpu_pct":  {
+                                        "avg":  0.31,
+                                        "max":  1.39,
+                                        "min":  0
+                                    },
+                    "mpv_ram_mb":  {
+                                       "avg":  267.43,
+                                       "max":  348.62,
+                                       "min":  208.45
+                                   },
+                    "mpv_gpu_pct":  {
+                                        "avg":  40,
+                                        "max":  68,
+                                        "min":  25
+                                    },
+                    "mpv_decode_pct":  {
+                                           "avg":  16.25,
+                                           "max":  35,
+                                           "min":  2
+                                       },
+                    "mpv_vram_mb":  {
+                                        "avg":  562.55,
+                                        "max":  572.46,
+                                        "min":  562.02
+                                    },
+                    "gpu_total_vram_mb":  {
+                                              "avg":  2198.54,
+                                              "max":  2215.67,
+                                              "min":  2195.46
+                                          }
+                },
+    "samples":  [
+                    {
+                        "t":  0.5,
+                        "app_cpu_pct":  6.36,
+                        "app_ram_mb":  99.03,
+                        "app_gpu_pct":  0,
+                        "app_vram_mb":  15.89,
+                        "mpv_cpu_pct":  0,
+                        "mpv_ram_mb":  237.38,
+                        "mpv_gpu_pct":  40,
+                        "mpv_decode_pct":  17,
+                        "mpv_vram_mb":  562.02,
+                        "gpu_total_vram_mb":  2215.67,
+                        "mpv_running":  true
+                    },
+                    {
+                        "t":  1,
+                        "app_cpu_pct":  6.23,
+                        "app_ram_mb":  99.03,
+                        "app_gpu_pct":  0,
+                        "app_vram_mb":  15.89,
+                        "mpv_cpu_pct":  0.15,
+                        "mpv_ram_mb":  237.45,
+                        "mpv_gpu_pct":  37,
+                        "mpv_decode_pct":  15,
+                        "mpv_vram_mb":  562.02,
+                        "gpu_total_vram_mb":  2206.23,
+                        "mpv_running":  true
+                    },
+                    {
+                        "t":  1.5,
+                        "app_cpu_pct":  6.23,
+                        "app_ram_mb":  99.03,
+                        "app_gpu_pct":  0,
+                        "app_vram_mb":  15.89,
+                        "mpv_cpu_pct":  0.97,
+                        "mpv_ram_mb":  225.49,
+                        "mpv_gpu_pct":  42,
+                        "mpv_decode_pct":  17,
+                        "mpv_vram_mb":  562.02,
+                        "gpu_total_vram_mb":  2203.41,
+                        "mpv_running":  true
+                    },
+                    {
+                        "t":  2,
+                        "app_cpu_pct":  6.23,
+                        "app_ram_mb":  99.03,
+                        "app_gpu_pct":  0,
+                        "app_vram_mb":  15.89,
+                        "mpv_cpu_pct":  1.39,
+                        "mpv_ram_mb":  226.01,
+                        "mpv_gpu_pct":  36,
+                        "mpv_decode_pct":  15,
+                        "mpv_vram_mb":  562.02,
+                        "gpu_total_vram_mb":  2201.22,
+                        "mpv_running":  true
+                    },
+                    {
+                        "t":  2.5,
+                        "app_cpu_pct":  6.29,
+                        "app_ram_mb":  99.03,
+                        "app_gpu_pct":  0,
+                        "app_vram_mb":  15.89,
+                        "mpv_cpu_pct":  0.9,
+                        "mpv_ram_mb":  224.99,
+                        "mpv_gpu_pct":  37,
+                        "mpv_decode_pct":  15,
+                        "mpv_vram_mb":  562.02,
+                        "gpu_total_vram_mb":  2195.47,
+                        "mpv_running":  true
+                    },
+                    {
+                        "t":  3,
+                        "app_cpu_pct":  6.27,
+                        "app_ram_mb":  99.03,
+                        "app_gpu_pct":  0,
+                        "app_vram_mb":  15.89,
+                        "mpv_cpu_pct":  0.08,
+                        "mpv_ram_mb":  346.94,
+                        "mpv_gpu_pct":  25,
+                        "mpv_decode_pct":  2,
+                        "mpv_vram_mb":  572.46,
+                        "gpu_total_vram_mb":  2205.91,
+                        "mpv_running":  true
+                    },
+                    {
+                        "t":  3.5,
+                        "app_cpu_pct":  6.06,
+                        "app_ram_mb":  99.03,
+                        "app_gpu_pct":  0,
+                        "app_vram_mb":  15.89,
+                        "mpv_cpu_pct":  0.25,
+                        "mpv_ram_mb":  345.46,
+                        "mpv_gpu_pct":  37,
+                        "mpv_decode_pct":  15,
+                        "mpv_vram_mb":  562.02,
+                        "gpu_total_vram_mb":  2195.46,
+                        "mpv_running":  true
+                    },
+                    {
+                        "t":  4,
+                        "app_cpu_pct":  6.31,
+                        "app_ram_mb":  99.03,
+                        "app_gpu_pct":  0,
+                        "app_vram_mb":  15.89,
+                        "mpv_cpu_pct":  0.08,
+                        "mpv_ram_mb":  345.29,
+                        "mpv_gpu_pct":  40,
+                        "mpv_decode_pct":  15,
+                        "mpv_vram_mb":  562.02,
+                        "gpu_total_vram_mb":  2195.46,
+                        "mpv_running":  true
+                    },
+                    {
+                        "t":  4.5,
+                        "app_cpu_pct":  6.15,
+                        "app_ram_mb":  99.06,
+                        "app_gpu_pct":  0,
+                        "app_vram_mb":  15.89,
+                        "mpv_cpu_pct":  0,
+                        "mpv_ram_mb":  345.2,
+                        "mpv_gpu_pct":  40,
+                        "mpv_decode_pct":  17,
+                        "mpv_vram_mb":  562.02,
+                        "gpu_total_vram_mb":  2195.46,
+                        "mpv_running":  true
+                    },
+                    {
+                        "t":  5,
+                        "app_cpu_pct":  6.21,
+                        "app_ram_mb":  99.06,
+                        "app_gpu_pct":  0,
+                        "app_vram_mb":  15.89,
+                        "mpv_cpu_pct":  0,
+                        "mpv_ram_mb":  344.76,
+                        "mpv_gpu_pct":  38,
+                        "mpv_decode_pct":  17,
+                        "mpv_vram_mb":  562.02,
+                        "gpu_total_vram_mb":  2195.46,
+                        "mpv_running":  true
+                    },
+                    {
+                        "t":  5.5,
+                        "app_cpu_pct":  6.23,
+                        "app_ram_mb":  99.06,
+                        "app_gpu_pct":  0,
+                        "app_vram_mb":  15.89,
+                        "mpv_cpu_pct":  0.24,
+                        "mpv_ram_mb":  331.32,
+                        "mpv_gpu_pct":  40,
+                        "mpv_decode_pct":  15,
+                        "mpv_vram_mb":  562.02,
+                        "gpu_total_vram_mb":  2196.09,
+                        "mpv_running":  true
+                    },
+                    {
+                        "t":  6,
+                        "app_cpu_pct":  6.22,
+                        "app_ram_mb":  99.06,
+                        "app_gpu_pct":  0,
+                        "app_vram_mb":  15.89,
+                        "mpv_cpu_pct":  0.25,
+                        "mpv_ram_mb":  208.45,
+                        "mpv_gpu_pct":  42,
+                        "mpv_decode_pct":  17,
+                        "mpv_vram_mb":  562.02,
+                        "gpu_total_vram_mb":  2196.09,
+                        "mpv_running":  true
+                    },
+                    {
+                        "t":  6.5,
+                        "app_cpu_pct":  6.22,
+                        "app_ram_mb":  99.06,
+                        "app_gpu_pct":  0,
+                        "app_vram_mb":  15.89,
+                        "mpv_cpu_pct":  0.41,
+                        "mpv_ram_mb":  226.93,
+                        "mpv_gpu_pct":  39,
+                        "mpv_decode_pct":  17,
+                        "mpv_vram_mb":  562.02,
+                        "gpu_total_vram_mb":  2196.09,
+                        "mpv_running":  true
+                    },
+                    {
+                        "t":  7,
+                        "app_cpu_pct":  6.31,
+                        "app_ram_mb":  99.06,
+                        "app_gpu_pct":  0,
+                        "app_vram_mb":  15.89,
+                        "mpv_cpu_pct":  0.08,
+                        "mpv_ram_mb":  225.78,
+                        "mpv_gpu_pct":  39,
+                        "mpv_decode_pct":  17,
+                        "mpv_vram_mb":  562.02,
+                        "gpu_total_vram_mb":  2196.09,
+                        "mpv_running":  true
+                    },
+                    {
+                        "t":  7.5,
+                        "app_cpu_pct":  6.2,
+                        "app_ram_mb":  99,
+                        "app_gpu_pct":  0,
+                        "app_vram_mb":  15.89,
+                        "mpv_cpu_pct":  0,
+                        "mpv_ram_mb":  225.81,
+                        "mpv_gpu_pct":  40,
+                        "mpv_decode_pct":  15,
+                        "mpv_vram_mb":  562.02,
+                        "gpu_total_vram_mb":  2196.09,
+                        "mpv_running":  true
+                    },
+                    {
+                        "t":  8,
+                        "app_cpu_pct":  6.39,
+                        "app_ram_mb":  99,
+                        "app_gpu_pct":  0,
+                        "app_vram_mb":  15.89,
+                        "mpv_cpu_pct":  0,
+                        "mpv_ram_mb":  225.34,
+                        "mpv_gpu_pct":  35,
+                        "mpv_decode_pct":  15,
+                        "mpv_vram_mb":  562.02,
+                        "gpu_total_vram_mb":  2196.09,
+                        "mpv_running":  true
+                    },
+                    {
+                        "t":  8.5,
+                        "app_cpu_pct":  6.22,
+                        "app_ram_mb":  99,
+                        "app_gpu_pct":  0,
+                        "app_vram_mb":  15.89,
+                        "mpv_cpu_pct":  0,
+                        "mpv_ram_mb":  225.48,
+                        "mpv_gpu_pct":  42,
+                        "mpv_decode_pct":  15,
+                        "mpv_vram_mb":  562.02,
+                        "gpu_total_vram_mb":  2196.09,
+                        "mpv_running":  true
+                    },
+                    {
+                        "t":  9,
+                        "app_cpu_pct":  6.28,
+                        "app_ram_mb":  99,
+                        "app_gpu_pct":  0,
+                        "app_vram_mb":  15.89,
+                        "mpv_cpu_pct":  0,
+                        "mpv_ram_mb":  226.36,
+                        "mpv_gpu_pct":  41,
+                        "mpv_decode_pct":  17,
+                        "mpv_vram_mb":  562.02,
+                        "gpu_total_vram_mb":  2196.09,
+                        "mpv_running":  true
+                    },
+                    {
+                        "t":  9.5,
+                        "app_cpu_pct":  6.23,
+                        "app_ram_mb":  99,
+                        "app_gpu_pct":  0,
+                        "app_vram_mb":  15.89,
+                        "mpv_cpu_pct":  0.74,
+                        "mpv_ram_mb":  225.46,
+                        "mpv_gpu_pct":  42,
+                        "mpv_decode_pct":  17,
+                        "mpv_vram_mb":  562.02,
+                        "gpu_total_vram_mb":  2196.09,
+                        "mpv_running":  true
+                    },
+                    {
+                        "t":  10,
+                        "app_cpu_pct":  6.19,
+                        "app_ram_mb":  99,
+                        "app_gpu_pct":  0,
+                        "app_vram_mb":  15.89,
+                        "mpv_cpu_pct":  0.65,
+                        "mpv_ram_mb":  348.62,
+                        "mpv_gpu_pct":  68,
+                        "mpv_decode_pct":  35,
+                        "mpv_vram_mb":  562.25,
+                        "gpu_total_vram_mb":  2196.32,
+                        "mpv_running":  true
+                    }
+                ]
+}
