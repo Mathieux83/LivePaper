@@ -6,13 +6,13 @@ use std::time::Duration;
 use winapi::shared::minwindef::{BOOL, FALSE, LPARAM, TRUE};
 use winapi::shared::windef::{HDC, HMONITOR, HWND, LPRECT, POINT};
 use winapi::um::winuser::{
-    EnumDisplayMonitors, EnumWindows, FindWindowExW, FindWindowW, GWL_EXSTYLE, GetClassNameW,
-    GetForegroundWindow, GetMonitorInfoW, GetWindowLongW, GetWindowRect, GetWindowTextW,
-    GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, LWA_ALPHA,
+    EnumDisplayMonitors, EnumWindows, FindWindowExW, FindWindowW, GWL_EXSTYLE, GWL_STYLE,
+    GetClassNameW, GetForegroundWindow, GetMonitorInfoW, GetWindowLongW, GetWindowRect,
+    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, LWA_ALPHA,
     MONITOR_DEFAULTTONEAREST, MONITORINFOEXW, MONITORINFOF_PRIMARY, MonitorFromWindow, SMTO_NORMAL,
     SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_SHOWWINDOW, ScreenToClient,
     SendMessageTimeoutW, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongW,
-    SetWindowPos, ShowWindow, WS_EX_LAYERED,
+    SetWindowPos, ShowWindow, WS_CAPTION, WS_EX_LAYERED,
 };
 
 use crate::config::{MpvSettings, WindowBehavior};
@@ -217,8 +217,11 @@ pub fn foreground_window_state() -> Result<ForegroundWindowState, String> {
             right: monitor_info.rcMonitor.right,
             bottom: monitor_info.rcMonitor.bottom,
         };
-        if zoomed && !rect_covers_display(window_rect, monitor_rect) {
-            return Ok(ForegroundWindowState::Maximized);
+        if zoomed {
+            let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+            if style & WS_CAPTION == WS_CAPTION {
+                return Ok(ForegroundWindowState::Maximized);
+            }
         }
         Ok(classify_foreground_window(window_rect, monitor_rect, false))
     }
@@ -494,7 +497,9 @@ fn behavior_message(state: ForegroundWindowState, behavior: WindowBehavior) -> O
             }
             .to_string(),
         ),
-        WindowBehavior::Pause => Some("Pause automatique selon le comportement configuré".to_string()),
+        WindowBehavior::Pause => {
+            Some("Pause automatique selon le comportement configuré".to_string())
+        }
         WindowBehavior::Continue => None,
     }
 }
@@ -589,7 +594,8 @@ pub fn spawn_behavior_worker(
                                     &spec.settings,
                                 ) {
                                     Ok(()) => {
-                                        message = Some("Fond réappliqué automatiquement".to_string())
+                                        message =
+                                            Some("Fond réappliqué automatiquement".to_string())
                                     }
                                     Err(error) => {
                                         message = Some(format!(

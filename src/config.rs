@@ -91,8 +91,6 @@ pub struct Config {
     pub display: Option<String>,
     pub rotation_interval_minutes: Option<u32>,
     #[serde(default)]
-    pub pause_on_fullscreen: bool,
-    #[serde(default)]
     pub fullscreen_behavior: Option<WindowBehavior>,
     #[serde(default)]
     pub maximized_behavior: Option<WindowBehavior>,
@@ -102,21 +100,11 @@ pub struct Config {
 
 impl Config {
     pub fn fullscreen_behavior(&self) -> WindowBehavior {
-        self.fullscreen_behavior
-            .unwrap_or(if self.pause_on_fullscreen {
-                WindowBehavior::Stop
-            } else {
-                WindowBehavior::Continue
-            })
+        self.fullscreen_behavior.unwrap_or(WindowBehavior::Continue)
     }
 
     pub fn maximized_behavior(&self) -> WindowBehavior {
-        self.maximized_behavior
-            .unwrap_or(if self.pause_on_fullscreen {
-                WindowBehavior::Pause
-            } else {
-                WindowBehavior::Continue
-            })
+        self.maximized_behavior.unwrap_or(WindowBehavior::Continue)
     }
 
     pub fn path() -> PathBuf {
@@ -244,7 +232,6 @@ mod tests {
         assert!(config.mpv.is_none());
         assert!(config.display.is_none());
         assert!(config.rotation_interval_minutes.is_none());
-        assert!(!config.pause_on_fullscreen);
         assert!(config.watched_folders.is_empty());
         assert_eq!(config.mpv_settings, MpvSettings::default());
         assert_eq!(config.fullscreen_behavior(), WindowBehavior::Continue);
@@ -252,14 +239,9 @@ mod tests {
     }
 
     #[test]
-    fn legacy_fullscreen_setting_and_new_window_behaviors_are_preserved() {
-        let legacy: Config = serde_json::from_str(r#"{"pause_on_fullscreen":true}"#)
-            .expect("deserialize legacy fullscreen setting");
-        assert_eq!(legacy.fullscreen_behavior(), WindowBehavior::Stop);
-        assert_eq!(legacy.maximized_behavior(), WindowBehavior::Pause);
-
+    fn explicit_window_behaviors_are_preserved() {
         let configured: Config = serde_json::from_str(
-            r#"{"pause_on_fullscreen":true,"fullscreen_behavior":"continue","maximized_behavior":"stop"}"#,
+            r#"{"fullscreen_behavior":"continue","maximized_behavior":"stop"}"#,
         )
         .expect("deserialize window behaviors");
         assert_eq!(configured.fullscreen_behavior(), WindowBehavior::Continue);
@@ -274,7 +256,6 @@ mod tests {
         assert!(defaults.mpv.is_none());
         assert!(defaults.display.is_none());
         assert!(defaults.rotation_interval_minutes.is_none());
-        assert!(!defaults.pause_on_fullscreen);
         assert_eq!(defaults.fullscreen_behavior(), WindowBehavior::Continue);
         assert_eq!(defaults.maximized_behavior(), WindowBehavior::Continue);
         assert!(defaults.watched_folders.is_empty());
@@ -286,7 +267,6 @@ mod tests {
             mpv: Some(PathBuf::from(r"tools\mpv.exe")),
             display: Some(r"\\.\DISPLAY2".to_string()),
             rotation_interval_minutes: Some(10),
-            pause_on_fullscreen: true,
             fullscreen_behavior: Some(WindowBehavior::Pause),
             maximized_behavior: Some(WindowBehavior::Stop),
             watched_folders: vec![PathBuf::from(r"C:\Wallpapers")],
@@ -309,7 +289,6 @@ mod tests {
             deserialized.rotation_interval_minutes,
             config.rotation_interval_minutes
         );
-        assert_eq!(deserialized.pause_on_fullscreen, config.pause_on_fullscreen);
         assert_eq!(deserialized.fullscreen_behavior, config.fullscreen_behavior);
         assert_eq!(deserialized.maximized_behavior, config.maximized_behavior);
         assert_eq!(deserialized.watched_folders, config.watched_folders);

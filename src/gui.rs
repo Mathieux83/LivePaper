@@ -25,7 +25,6 @@ const MUTED: Color32 = Color32::from_rgb(148, 148, 172);
 const DANGER: Color32 = Color32::from_rgb(248, 113, 113);
 const DEFAULT_ROTATION_INTERVAL_MINUTES: u32 = 5;
 const MAX_ROTATION_INTERVAL_MINUTES: u32 = 1440;
-const SMART_PAUSE_POLL_INTERVAL: Duration = Duration::from_secs(1);
 
 enum Action {
     Apply(PathBuf),
@@ -51,8 +50,7 @@ struct App {
     watch_results: Receiver<FolderScanResult>,
     displays: Vec<crate::workerw::DisplayInfo>,
     next_rotation_at: Option<Instant>,
-    next_smart_pause_check: Instant,
-    behavior_stop_active: bool,
+    behavior: Arc<Mutex<crate::workerw::BehaviorConfig>>,
     search_query: String,
     media_filter: MediaFilter,
     library_sort: LibrarySort,
@@ -122,96 +120,6 @@ impl App {
             Ok(_) => {}
             Err(error) => self.status = error,
         }
-    }
-
-    fn poll_smart_pause(&mut self, ctx: &egui::Context) {
-        let now = Instant::now();
-        if now < self.next_smart_pause_check {
-            return;
-        }
-        self.next_smart_pause_check = now + SMART_PAUSE_POLL_INTERVAL;
-
-        let fullscreen_behavior = self.config.fullscreen_behavior();
-        let maximized_behavior = self.config.maximized_behavior();
-        let foreground_state = if fullscreen_behavior != WindowBehavior::Continue
-            || maximized_behavior != WindowBehavior::Continue
-        {
-            match crate::workerw::foreground_window_state() {
-                Ok(state) => state,
-                Err(error) => {
-                    self.status = format!("Détection des fenêtres indisponible : {error}");
-                    ctx.request_repaint_after(SMART_PAUSE_POLL_INTERVAL);
-                    return;
-                }
-            }
-        } else {
-            crate::workerw::ForegroundWindowState::Normal
-        };
-
-        let behavior = match foreground_state {
-            crate::workerw::ForegroundWindowState::Fullscreen => fullscreen_behavior,
-            crate::workerw::ForegroundWindowState::Maximized => maximized_behavior,
-            crate::workerw::ForegroundWindowState::Normal => WindowBehavior::Continue,
-        };
-
-        if behavior == WindowBehavior::Stop {
-            match self.lock_engine().and_then(|mut engine| {
-                if engine.is_running()? {
-                    engine.stop_all()?;
-                    Ok(true)
-                } else {
-                    Ok(false)
-                }
-            }) {
-                Ok(true) => {
-                    self.behavior_stop_active = true;
-                    self.status = match foreground_state {
-                        crate::workerw::ForegroundWindowState::Fullscreen => {
-                            "Lecture arrêtée pendant le plein écran".to_string()
-                        }
-                        crate::workerw::ForegroundWindowState::Maximized => {
-                            "Lecture arrêtée pendant la maximisation".to_string()
-                        }
-                        crate::workerw::ForegroundWindowState::Normal => {
-                            "Lecture arrêtée selon le comportement configuré".to_string()
-                        }
-                    };
-                }
-                Ok(false) => {}
-                Err(error) => {
-                    self.status = format!("Arrêt automatique de mpv impossible : {error}");
-                }
-            }
-        } else {
-            if self.behavior_stop_active {
-                self.behavior_stop_active = false;
-                if let Some(path) = self
-                    .config
-                    .selected
-                    .clone()
-                    .filter(|path| self.config.library.contains(path))
-                {
-                    self.apply(path);
-                } else {
-                    self.status = "Aucun fond sélectionné à réappliquer après l'arrêt automatique"
-                        .to_string();
-                }
-            }
-
-            let should_pause = behavior == WindowBehavior::Pause;
-            match self
-                .lock_engine()
-                .and_then(|mut engine| engine.update_smart_pause(should_pause))
-            {
-                Ok(Some(true)) => {
-                    self.status = "Pause automatique : comportement des fenêtres".to_string();
-                }
-                Ok(Some(false)) => self.status = "Reprise automatique".to_string(),
-                Ok(None) => {}
-                Err(error) => self.status = format!("Pause intelligente impossible : {error}"),
-            }
-        }
-        ctx.request_repaint_after(SMART_PAUSE_POLL_INTERVAL);
     }
 
     fn play_pause(&mut self) {
@@ -342,6 +250,25 @@ impl App {
         let engine = Arc::new(Mutex::new(engine));
         let exit_requested = Arc::new(AtomicBool::new(false));
         let (tray_update_sender, tray_updates) = mpsc::channel();
+        let behavior = Arc::new(Mutex::new(crate::workerw::BehaviorConfig {
+            fullscreen: config.fullscreen_behavior(),
+            maximized: config.maximized_behavior(),
+            background: config
+                .selected
+                .as_ref()
+                .filter(|path| path.exists())
+                .map(|path| crate::workerw::BackgroundSpec {
+                    media: path.clone(),
+                    mpv: config.mpv_path(),
+                    display: config.display.clone(),
+                    settings: config.mpv_settings.clone(),
+                }),
+        }));
+        crate::workerw::spawn_behavior_worker(
+            engine.clone(),
+            behavior.clone(),
+            tray_update_sender.clone(),
+        );
         let tray = match TrayController::new(
             tray_update_sender,
             ctx.clone(),
@@ -367,8 +294,7 @@ impl App {
             watch_results,
             displays,
             next_rotation_at,
-            next_smart_pause_check: Instant::now(),
-            behavior_stop_active: false,
+            behavior,
             search_query: String::new(),
             media_filter: MediaFilter::All,
             library_sort: LibrarySort::NameAscending,
@@ -577,7 +503,15 @@ impl App {
             engine.apply(&path, &mpv_path, self.config.display.as_deref(), &settings)
         }) {
             Ok(()) => {
-                self.config.selected = Some(path);
+                self.config.selected = Some(path.clone());
+                if let Ok(mut behavior) = self.behavior.lock() {
+                    behavior.background = Some(crate::workerw::BackgroundSpec {
+                        media: path.clone(),
+                        mpv: mpv_path.clone(),
+                        display: self.config.display.clone(),
+                        settings: settings.clone(),
+                    });
+                }
                 self.save_config("Fond appliqué".to_string());
                 if let Err(error) = self.reset_rotation_timer() {
                     self.status = error;
@@ -723,7 +657,6 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         } else {
             self.poll_rotation();
-            self.poll_smart_pause(ctx);
         }
         self.poll_watched_folders();
         if self.window_hidden && !self.exit_requested.load(Ordering::Acquire) {
@@ -1295,8 +1228,11 @@ impl eframe::App for App {
         if window_behaviors_changed {
             self.config.fullscreen_behavior = Some(fullscreen_behavior);
             self.config.maximized_behavior = Some(maximized_behavior);
-            self.config.pause_on_fullscreen = false;
             self.save_config("Comportements des fenêtres enregistrés".to_string());
+            if let Ok(mut behavior) = self.behavior.lock() {
+                behavior.fullscreen = fullscreen_behavior;
+                behavior.maximized = maximized_behavior;
+            }
         }
 
         for path in visible_paths_without_thumbnails {
