@@ -30,6 +30,36 @@ struct App {
 }
 
 impl App {
+    fn play_pause(&mut self) {
+        if !self.engine.is_running() {
+            let index = self
+                .config
+                .selected
+                .as_ref()
+                .and_then(|s| self.config.library.iter().position(|p| p == s))
+                .or(if self.config.library.is_empty() {
+                    None
+                } else {
+                    Some(0)
+                });
+            match index {
+                Some(i) => self.apply(i),
+                None => self.status = "Bibliothèque vide".to_string(),
+            }
+        } else {
+            match self.engine.toggle_pause() {
+                Ok(()) => {
+                    self.status = if self.engine.is_paused() {
+                        "En pause".to_string()
+                    } else {
+                        "Lecture".to_string()
+                    };
+                }
+                Err(err) => self.status = err,
+            }
+        }
+    }
+
     fn new() -> Self {
         let config = Config::load();
         let mut engine = Engine::default();
@@ -142,7 +172,7 @@ fn apply_theme(ctx: &egui::Context) {
     visuals.widgets.inactive.bg_fill = CARD_HOVER;
     visuals.widgets.hovered.weak_bg_fill = ACCENT.gamma_multiply(0.55);
     visuals.widgets.active.weak_bg_fill = ACCENT;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER);
 
     for widget in [
         &mut visuals.widgets.noninteractive,
@@ -175,6 +205,9 @@ impl eframe::App for App {
             self.add_paths(dropped);
         }
 
+        let running = self.engine.is_running();
+        let paused = self.engine.is_paused();
+        let mut want_toggle = false;
         let mut action: Option<Action> = None;
         let mut want_add = false;
         let mut want_random = false;
@@ -214,11 +247,11 @@ impl eframe::App for App {
                         }
 
                         for (i, path) in self.config.library.iter().enumerate() {
-                            let active = self.config.selected.as_ref() == Some(path);
+                            let active = running && self.config.selected.as_ref() == Some(path);
                             let stroke = if active {
-                                Stroke::new(1.5, ACCENT)
+                                Stroke::new(1.5_f32, ACCENT)
                             } else {
-                                Stroke::new(1.0, BORDER)
+                                Stroke::new(1.0_f32, BORDER)
                             };
                             let name = path
                                 .file_name()
@@ -238,30 +271,60 @@ impl eframe::App for App {
                                 .show(ui, |ui| {
                                     ui.set_width(ui.available_width());
                                     ui.horizontal(|ui| {
-                                        if is_video(path) {
-                                            badge(ui, "VIDÉO", VIDEO);
-                                        } else {
-                                            badge(ui, "IMAGE", IMAGE);
+                                        let add = egui::Button::new(
+                                            RichText::new("+  Ajouter")
+                                                .size(15.0)
+                                                .color(Color32::WHITE)
+                                                .strong(),
+                                        )
+                                        .fill(ACCENT)
+                                        .min_size(vec2(130.0, 42.0));
+                                        if ui.add(add).clicked() {
+                                            want_add = true;
                                         }
-                                        ui.vertical(|ui| {
-                                            ui.label(RichText::new(name).size(15.0).strong());
-                                            ui.label(RichText::new(folder).size(11.0).color(MUTED));
-                                        });
-                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                            let remove = egui::Button::new(
-                                                RichText::new("Supprimer").color(DANGER),
-                                            );
-                                            if ui.add(remove).clicked() {
-                                                action = Some(Action::Remove(i));
-                                            }
-                                            let label = if active { "Actif" } else { "Appliquer" };
-                                            if ui
-                                                .add_enabled(!active, egui::Button::new(label))
-                                                .clicked()
-                                            {
-                                                action = Some(Action::Apply(i));
-                                            }
-                                        });
+
+                                        let toggle_label = if !running {
+                                            "Lecture"
+                                        } else if paused {
+                                            "Reprendre"
+                                        } else {
+                                            "Pause"
+                                        };
+                                        if ui
+                                            .add(
+                                                egui::Button::new(toggle_label)
+                                                    .min_size(vec2(110.0, 42.0)),
+                                            )
+                                            .clicked()
+                                        {
+                                            want_toggle = true;
+                                        }
+
+                                        if ui
+                                            .add(
+                                                egui::Button::new("Aléatoire")
+                                                    .min_size(vec2(110.0, 42.0)),
+                                            )
+                                            .clicked()
+                                        {
+                                            want_random = true;
+                                        }
+                                        if ui
+                                            .add_enabled(
+                                                running,
+                                                egui::Button::new("Arrêter")
+                                                    .min_size(vec2(110.0, 42.0)),
+                                            )
+                                            .clicked()
+                                        {
+                                            want_stop = true;
+                                        }
+                                        ui.with_layout(
+                                            Layout::right_to_left(Align::Center),
+                                            |ui| {
+                                                ui.label(RichText::new(&self.status).color(MUTED));
+                                            },
+                                        );
                                     });
                                 });
                         }
@@ -270,7 +333,10 @@ impl eframe::App for App {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     let add = egui::Button::new(
-                        RichText::new("+  Ajouter").size(15.0).color(Color32::WHITE).strong(),
+                        RichText::new("+  Ajouter")
+                            .size(15.0)
+                            .color(Color32::WHITE)
+                            .strong(),
                     )
                     .fill(ACCENT)
                     .min_size(vec2(140.0, 42.0));
@@ -308,6 +374,9 @@ impl eframe::App for App {
         }
         if want_stop {
             self.stop();
+        }
+        if want_toggle {
+            self.play_pause();
         }
     }
 }
