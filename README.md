@@ -6,6 +6,8 @@ La bibliothèque affiche des miniatures d'images et la première frame des vidé
 
 Lorsque l'icône est disponible, fermer la fenêtre masque LivePaper dans la zone de notification sans arrêter le fond. Le menu de l'icône permet d'appliquer le fond sélectionné, de mettre en pause ou reprendre, de choisir un fond aléatoire, d'arrêter le fond ou de quitter en l'arrêtant.
 
+La case **Lancer avec Windows** active le démarrage automatique pour l'utilisateur courant et réapplique le dernier fond via `--apply-last`.
+
 ## Prerequis
 
 - Rust 1.95 ou plus récent

@@ -42,6 +42,7 @@ struct App {
     thumbnails: HashMap<PathBuf, ThumbnailState>,
     thumbnail_requests: Sender<ThumbnailRequest>,
     thumbnail_results: Receiver<ThumbnailResult>,
+    start_with_windows: bool,
     tray: Option<TrayController>,
     tray_updates: Receiver<TrayUpdate>,
     exit_requested: Arc<AtomicBool>,
@@ -131,6 +132,13 @@ impl App {
                 format!("Erreur de configuration : {err}"),
             ),
         };
+        let (start_with_windows, startup_error) = match crate::autostart::is_enabled() {
+            Ok(enabled) => (enabled, None),
+            Err(error) => (false, Some(error)),
+        };
+        if let Some(error) = startup_error {
+            status = format!("{status} — Démarrage Windows indisponible : {error}");
+        }
         let mpv_error = Engine::validate_mpv(&config.mpv_path()).err();
         if let Some(err) = &mpv_error
             && status == "Prêt"
@@ -176,6 +184,7 @@ impl App {
             thumbnails: HashMap::new(),
             thumbnail_requests,
             thumbnail_results,
+            start_with_windows,
             tray,
             tray_updates,
             exit_requested,
@@ -408,6 +417,8 @@ impl eframe::App for App {
         let mut want_choose_mpv = false;
         let mut want_random = false;
         let mut want_stop = false;
+        let mut start_with_windows = self.start_with_windows;
+        let mut autostart_changed = false;
         let mut visible_paths_without_thumbnails = Vec::new();
         let mut queued_thumbnail_paths = HashSet::new();
 
@@ -424,6 +435,11 @@ impl eframe::App for App {
                             ))
                             .color(MUTED),
                         );
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        autostart_changed = ui
+                            .checkbox(&mut start_with_windows, "Lancer avec Windows")
+                            .changed();
                     });
                 });
                 if let Some(err) = &self.mpv_error {
@@ -565,6 +581,22 @@ impl eframe::App for App {
                     });
                 });
             });
+
+        if autostart_changed {
+            match crate::autostart::set_enabled(start_with_windows) {
+                Ok(()) => {
+                    self.start_with_windows = start_with_windows;
+                    self.status = if start_with_windows {
+                        "Démarrage avec Windows activé".to_string()
+                    } else {
+                        "Démarrage avec Windows désactivé".to_string()
+                    };
+                }
+                Err(error) => {
+                    self.status = format!("Modification du démarrage Windows impossible : {error}");
+                }
+            }
+        }
 
         for path in visible_paths_without_thumbnails {
             self.request_thumbnail(path);

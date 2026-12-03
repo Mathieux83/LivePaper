@@ -14,7 +14,24 @@ rfd = "0.17.2"
 image = { version = "0.25.9", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 
 [target.'cfg(windows)'.dependencies]
-winapi = { version = "0.3.9", features = ["winuser", "wincon", "processenv", "winbase", "handleapi", "synchapi", "processthreadsapi", "winnt"] }
+winapi = {
+    version = "0.3.9",
+    features = [
+        "winuser",
+        "wincon",
+        "processenv",
+        "winbase",
+        "handleapi",
+        "synchapi",
+        "processthreadsapi",
+        "winnt",
+        "winreg",
+        "basetsd",
+        "minwinbase",
+        "reason",
+        "winerror",
+    ],
+}
 tray-icon = { version = "0.28.0", default-features = false }
 
 [profile.release]
