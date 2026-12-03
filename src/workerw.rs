@@ -5,9 +5,9 @@ use winapi::shared::windef::{HDC, HMONITOR, HWND, LPRECT, POINT};
 use winapi::um::winuser::{
     EnumDisplayMonitors, EnumWindows, FindWindowExW, FindWindowW, GWL_EXSTYLE, GetForegroundWindow,
     GetMonitorInfoW, GetWindowLongW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
-    IsWindowVisible, LWA_ALPHA, MONITOR_DEFAULTTONEAREST, MONITORINFOEXW, MONITORINFOF_PRIMARY,
-    MonitorFromWindow, SMTO_NORMAL, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
-    SWP_SHOWWINDOW, ScreenToClient, SendMessageTimeoutW, SetForegroundWindow,
+    IsIconic, IsWindowVisible, IsZoomed, LWA_ALPHA, MONITOR_DEFAULTTONEAREST, MONITORINFOEXW,
+    MONITORINFOF_PRIMARY, MonitorFromWindow, SMTO_NORMAL, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE,
+    SWP_NOACTIVATE, SWP_SHOWWINDOW, ScreenToClient, SendMessageTimeoutW, SetForegroundWindow,
     SetLayeredWindowAttributes, SetWindowLongW, SetWindowPos, ShowWindow, WS_EX_LAYERED,
 };
 
@@ -16,6 +16,13 @@ pub const APP_WINDOW_TITLE: &str = "LivePaper";
 pub struct Target {
     pub parent: HWND,
     pub shell_view: Option<HWND>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ForegroundWindowState {
+    Normal,
+    Maximized,
+    Fullscreen,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,13 +139,13 @@ pub fn validate_display(selected_display: Option<&str>) -> Result<(), String> {
     display_bounds(&available_displays()?, selected_display).map(|_| ())
 }
 
-pub fn fullscreen_foreground() -> Result<bool, String> {
+pub fn foreground_window_state() -> Result<ForegroundWindowState, String> {
     // SAFETY: the foreground HWND and monitor are queried synchronously and
     // all output pointers reference initialized local values.
     unsafe {
         let hwnd = GetForegroundWindow();
-        if hwnd.is_null() || IsWindowVisible(hwnd) == 0 {
-            return Ok(false);
+        if hwnd.is_null() || IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+            return Ok(ForegroundWindowState::Normal);
         }
 
         let mut process_id = 0;
@@ -149,7 +156,10 @@ pub fn fullscreen_foreground() -> Result<bool, String> {
             ));
         }
         if process_id == std::process::id() {
-            return Ok(false);
+            return Ok(ForegroundWindowState::Normal);
+        }
+        if IsZoomed(hwnd) != 0 {
+            return Ok(ForegroundWindowState::Maximized);
         }
 
         let mut window_rect = std::mem::zeroed();
@@ -187,7 +197,21 @@ pub fn fullscreen_foreground() -> Result<bool, String> {
             right: monitor_info.rcMonitor.right,
             bottom: monitor_info.rcMonitor.bottom,
         };
-        Ok(rect_covers_display(window_rect, monitor_rect))
+        Ok(classify_foreground_window(window_rect, monitor_rect, false))
+    }
+}
+
+fn classify_foreground_window(
+    window: DisplayRect,
+    display: DisplayRect,
+    maximized: bool,
+) -> ForegroundWindowState {
+    if maximized {
+        ForegroundWindowState::Maximized
+    } else if rect_covers_display(window, display) {
+        ForegroundWindowState::Fullscreen
+    } else {
+        ForegroundWindowState::Normal
     }
 }
 
@@ -415,7 +439,8 @@ unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
 #[cfg(test)]
 mod tests {
     use super::{
-        DisplayInfo, DisplayRect, available_displays, display_bounds, rect_covers_display,
+        DisplayInfo, DisplayRect, ForegroundWindowState, available_displays,
+        classify_foreground_window, display_bounds, rect_covers_display,
     };
 
     fn display(device: &str, rect: DisplayRect) -> DisplayInfo {
@@ -507,6 +532,37 @@ mod tests {
             },
             display
         ));
+    }
+
+    #[test]
+    fn foreground_state_distinguishes_maximized_from_fullscreen() {
+        let display = DisplayRect {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
+        assert_eq!(
+            classify_foreground_window(display, display, true),
+            ForegroundWindowState::Maximized
+        );
+        assert_eq!(
+            classify_foreground_window(display, display, false),
+            ForegroundWindowState::Fullscreen
+        );
+        assert_eq!(
+            classify_foreground_window(
+                DisplayRect {
+                    left: 0,
+                    top: 0,
+                    right: 1920,
+                    bottom: 1040,
+                },
+                display,
+                false
+            ),
+            ForegroundWindowState::Normal
+        );
     }
 
     #[test]

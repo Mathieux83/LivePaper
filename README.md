@@ -14,7 +14,7 @@ La **Rotation automatique** fait défiler la bibliothèque dans l'ordre choisi, 
 
 Le panneau **Réglages mpv** permet d'activer l'audio et son volume, de choisir le cadrage (automatique, remplir, ajuster ou étirer), de limiter la cadence de sortie entre 10 et 120 FPS, de sélectionner `mpv.exe` et d'activer ou désactiver le décodage matériel. Les réglages par défaut conservent le comportement actuel : audio désactivé, images recadrées pour remplir l'écran, vidéos ajustées, limite FPS désactivée et décodage matériel automatique. La limite FPS filtre les images affichées, mais ne garantit pas une réduction équivalente du travail de décodage.
 
-L'option **Pause si une application est en plein écran** met automatiquement le fond en pause quand une autre fenêtre couvre entièrement un écran et reprend la lecture à sa fermeture ou lorsqu'elle quitte le plein écran. Elle respecte une pause manuelle déjà active.
+L'option **Pause/arrêt intelligent** arrête mpv pendant qu'une autre application est en vrai plein écran, puis réapplique le fond sélectionné quand elle en sort. Une fenêtre simplement maximisée met seulement la lecture en pause, puis la reprend lorsqu'elle est restaurée. Une pause manuelle déjà active est respectée.
 
 La bibliothèque permet de rechercher par nom ou chemin, de filtrer par type et de trier par nom ou date d'ajout. **Ajouter → Dossier surveillé…** importe récursivement les médias pris en charge ; les nouveaux fichiers sont détectés en arrière-plan au plus tard au prochain scan (toutes les 30 secondes). La liste des dossiers surveillés se gère depuis le bouton **Dossiers**.
 

@@ -52,6 +52,7 @@ struct App {
     displays: Vec<crate::workerw::DisplayInfo>,
     next_rotation_at: Option<Instant>,
     next_smart_pause_check: Instant,
+    fullscreen_stop_active: bool,
     search_query: String,
     media_filter: MediaFilter,
     library_sort: LibrarySort,
@@ -130,9 +131,9 @@ impl App {
         }
         self.next_smart_pause_check = now + SMART_PAUSE_POLL_INTERVAL;
 
-        let fullscreen_foreground = if self.config.pause_on_fullscreen {
-            match crate::workerw::fullscreen_foreground() {
-                Ok(fullscreen) => fullscreen,
+        let foreground_state = if self.config.pause_on_fullscreen {
+            match crate::workerw::foreground_window_state() {
+                Ok(state) => state,
                 Err(error) => {
                     self.status = format!("Pause intelligente indisponible : {error}");
                     ctx.request_repaint_after(SMART_PAUSE_POLL_INTERVAL);
@@ -140,19 +141,54 @@ impl App {
                 }
             }
         } else {
-            false
+            crate::workerw::ForegroundWindowState::Normal
         };
 
-        match self
-            .lock_engine()
-            .and_then(|mut engine| engine.update_smart_pause(fullscreen_foreground))
-        {
-            Ok(Some(true)) => {
-                self.status = "Pause automatique : application en plein écran".to_string();
+        if foreground_state == crate::workerw::ForegroundWindowState::Fullscreen {
+            match self
+                .lock_engine()
+                .and_then(|mut engine| engine.is_running())
+            {
+                Ok(true) => match self.lock_engine().and_then(|mut engine| engine.stop_all()) {
+                    Ok(()) => {
+                        self.fullscreen_stop_active = true;
+                        self.status = "Lecture arrêtée pendant le plein écran".to_string();
+                    }
+                    Err(error) => {
+                        self.status = format!("Arrêt automatique de mpv impossible : {error}");
+                    }
+                },
+                Ok(false) => {}
+                Err(error) => self.status = error,
             }
-            Ok(Some(false)) => self.status = "Reprise automatique".to_string(),
-            Ok(None) => {}
-            Err(error) => self.status = format!("Pause intelligente impossible : {error}"),
+        } else {
+            if self.fullscreen_stop_active {
+                self.fullscreen_stop_active = false;
+                if let Some(path) = self
+                    .config
+                    .selected
+                    .clone()
+                    .filter(|path| self.config.library.contains(path))
+                {
+                    self.apply(path);
+                } else {
+                    self.status =
+                        "Aucun fond sélectionné à réappliquer après le plein écran".to_string();
+                }
+            }
+
+            let maximized = foreground_state == crate::workerw::ForegroundWindowState::Maximized;
+            match self
+                .lock_engine()
+                .and_then(|mut engine| engine.update_smart_pause(maximized))
+            {
+                Ok(Some(true)) => {
+                    self.status = "Pause automatique : fenêtre maximisée".to_string();
+                }
+                Ok(Some(false)) => self.status = "Reprise automatique".to_string(),
+                Ok(None) => {}
+                Err(error) => self.status = format!("Pause intelligente impossible : {error}"),
+            }
         }
         ctx.request_repaint_after(SMART_PAUSE_POLL_INTERVAL);
     }
@@ -311,6 +347,7 @@ impl App {
             displays,
             next_rotation_at,
             next_smart_pause_check: Instant::now(),
+            fullscreen_stop_active: false,
             search_query: String::new(),
             media_filter: MediaFilter::All,
             library_sort: LibrarySort::NameAscending,
@@ -806,12 +843,9 @@ impl eframe::App for App {
                     }
                 });
                 pause_on_fullscreen_changed |= ui
-                    .checkbox(
-                        &mut pause_on_fullscreen,
-                        "Pause si une application est en plein écran",
-                    )
+                    .checkbox(&mut pause_on_fullscreen, "Pause/arrêt intelligent")
                     .on_hover_text(
-                        "Met en pause LivePaper lorsqu'une autre fenêtre couvre tout un écran.",
+                        "Arrête mpv en plein écran ; met en pause si une fenêtre est maximisée.",
                     )
                     .changed();
                 ui.horizontal(|ui| {
