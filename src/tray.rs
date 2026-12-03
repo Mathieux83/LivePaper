@@ -39,6 +39,7 @@ impl TrayController {
         ctx: egui::Context,
         engine: Arc<Mutex<Engine>>,
         exit_requested: Arc<AtomicBool>,
+        ui_hidden: Arc<AtomicBool>,
     ) -> Result<Self, String> {
         let show = MenuItem::with_id("livepaper-show", "Ouvrir LivePaper", true, None);
         let apply = MenuItem::with_id("livepaper-apply", "Appliquer le fond actuel", true, None);
@@ -77,6 +78,7 @@ impl TrayController {
         let worker_ctx = ctx.clone();
         let worker_engine = engine.clone();
         let worker_exit_requested = exit_requested.clone();
+        let worker_ui_hidden = ui_hidden.clone();
         let command_thread = match thread::Builder::new()
             .name("livepaper-tray-commands".to_string())
             .spawn(move || {
@@ -88,6 +90,9 @@ impl TrayController {
                         &worker_ctx,
                         &worker_exit_requested,
                     );
+                    if !worker_ui_hidden.load(Ordering::Acquire) {
+                        worker_ctx.request_repaint();
+                    }
                 }
             }) {
             Ok(thread) => thread,

@@ -30,7 +30,11 @@ pub struct ThumbnailResult {
     pub result: Result<ThumbnailData, String>,
 }
 
-pub fn run_worker(requests: Receiver<ThumbnailRequest>, results: Sender<ThumbnailResult>) {
+pub fn run_worker(
+    requests: Receiver<ThumbnailRequest>,
+    results: Sender<ThumbnailResult>,
+    wake_ui: impl Fn() + Send + Sync + 'static,
+) {
     while let Ok(request) = requests.recv() {
         let result = load_thumbnail(&request.path, &request.mpv_path, &cache_directory());
         if results
@@ -42,6 +46,7 @@ pub fn run_worker(requests: Receiver<ThumbnailRequest>, results: Sender<Thumbnai
         {
             break;
         }
+        wake_ui();
     }
 }
 

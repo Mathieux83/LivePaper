@@ -51,7 +51,6 @@ struct App {
     watch_folder_requests: Option<Sender<Vec<PathBuf>>>,
     watch_results: Receiver<FolderScanResult>,
     displays: Vec<crate::workerw::DisplayInfo>,
-    next_rotation_at: Option<Instant>,
     behavior: Arc<Mutex<crate::workerw::BehaviorConfig>>,
     search_query: String,
     media_filter: MediaFilter,
@@ -64,6 +63,9 @@ struct App {
     tray_updates: Receiver<TrayUpdate>,
     exit_requested: Arc<AtomicBool>,
     window_hidden: bool,
+    hide_window_pending: bool,
+    hide_window_deadline: Option<Instant>,
+    ui_hidden: Arc<AtomicBool>,
 }
 
 impl App {
@@ -91,37 +93,14 @@ impl App {
             })
     }
 
-    fn reset_rotation_timer(&mut self) -> Result<(), String> {
-        self.next_rotation_at = rotation_deadline(self.config.rotation_interval_minutes)?;
+    fn update_rotation_behavior(&mut self) -> Result<(), String> {
+        let rotation = rotation_period(self.config.rotation_interval_minutes)?;
+        let mut behavior = self
+            .behavior
+            .lock()
+            .map_err(|_| "Contrôle des comportements indisponible".to_string())?;
+        behavior.rotation = rotation;
         Ok(())
-    }
-
-    fn poll_rotation(&mut self) {
-        let Some(deadline) = self.next_rotation_at else {
-            return;
-        };
-        if Instant::now() < deadline {
-            return;
-        }
-        if let Err(error) = self.reset_rotation_timer() {
-            self.status = error;
-            return;
-        }
-
-        match self.engine_state() {
-            Ok((true, false)) => {
-                if let Some(index) =
-                    next_library_index(&self.config.library, self.config.selected.as_ref())
-                {
-                    self.apply_index(index);
-                } else {
-                    self.status =
-                        "La rotation automatique nécessite au moins deux fonds".to_string();
-                }
-            }
-            Ok(_) => {}
-            Err(error) => self.status = error,
-        }
     }
 
     fn play_pause(&mut self) {
@@ -155,27 +134,41 @@ impl App {
             match update {
                 TrayUpdate::ShowWindow => {
                     self.window_hidden = false;
+                    self.hide_window_pending = false;
+                    self.hide_window_deadline = None;
+                    self.ui_hidden.store(false, Ordering::Release);
                     ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                 }
                 TrayUpdate::Status(status) => self.status = status,
-                TrayUpdate::Selected(path) => {
-                    self.config.selected = Some(path);
-                    if let Err(error) = self.reset_rotation_timer() {
-                        self.status = error;
-                    }
-                }
+                TrayUpdate::Selected(path) => self.config.selected = Some(path),
             }
         }
 
-        if self.tray.is_some()
+        if self.hide_window_pending
+            && self
+                .hide_window_deadline
+                .is_some_and(|deadline| Instant::now() >= deadline)
+        {
+            self.hide_window_pending = false;
+            self.hide_window_deadline = None;
+            self.thumbnails.clear();
+            self.thumbnail_cache_order.clear();
+            self.window_hidden = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        } else if self.tray.is_some()
+            && !self.window_hidden
+            && !self.hide_window_pending
             && !self.exit_requested.load(Ordering::Acquire)
             && ctx.input(|input| input.viewport().close_requested())
         {
             self.status = "Fenêtre masquée dans la zone de notification".to_string();
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-            self.window_hidden = true;
+            self.ui_hidden.store(true, Ordering::Release);
+            self.hide_window_pending = true;
+            let delay = Duration::from_millis(250);
+            self.hide_window_deadline = Some(Instant::now() + delay);
+            ctx.request_repaint_after(delay);
         }
     }
 
@@ -194,13 +187,14 @@ impl App {
         if let Some(error) = startup_error {
             status = format!("{status} — Démarrage Windows indisponible : {error}");
         }
-        let next_rotation_at = match rotation_deadline(config.rotation_interval_minutes) {
-            Ok(deadline) => deadline,
+        let rotation = match rotation_period(config.rotation_interval_minutes) {
+            Ok(rotation) => rotation,
             Err(error) => {
                 status = format!("{status} — {error}");
                 None
             }
         };
+        let ui_hidden = Arc::new(AtomicBool::new(false));
         let displays = match crate::workerw::available_displays() {
             Ok(displays) => displays,
             Err(error) => {
@@ -230,25 +224,36 @@ impl App {
         }
         let (thumbnail_requests, request_receiver) = mpsc::channel();
         let (result_sender, thumbnail_results) = mpsc::channel();
+        let thumbnail_ctx = ctx.clone();
+        let thumbnail_hidden = ui_hidden.clone();
         if let Err(err) = thread::Builder::new()
             .name("livepaper-thumbnails".to_string())
-            .spawn(move || thumbnail::run_worker(request_receiver, result_sender))
+            .spawn(move || {
+                thumbnail::run_worker(request_receiver, result_sender, move || {
+                    repaint_if_visible(&thumbnail_ctx, &thumbnail_hidden);
+                })
+            })
         {
             status = format!("{status} — Chargement des miniatures impossible : {err}");
         }
-        let (watch_folder_requests, watch_results) = match library::start_folder_watcher() {
-            Ok((requests, results)) => {
-                if requests.send(config.watched_folders.clone()).is_err() {
-                    status = format!("{status} — Surveillance des dossiers indisponible");
+        let watcher_ctx = ctx.clone();
+        let watcher_hidden = ui_hidden.clone();
+        let (watch_folder_requests, watch_results) =
+            match library::start_folder_watcher(move || {
+                repaint_if_visible(&watcher_ctx, &watcher_hidden);
+            }) {
+                Ok((requests, results)) => {
+                    if requests.send(config.watched_folders.clone()).is_err() {
+                        status = format!("{status} — Surveillance des dossiers indisponible");
+                    }
+                    (Some(requests), results)
                 }
-                (Some(requests), results)
-            }
-            Err(error) => {
-                status = format!("{status} — Surveillance des dossiers indisponible : {error}");
-                let (_sender, results) = mpsc::channel();
-                (None, results)
-            }
-        };
+                Err(error) => {
+                    status = format!("{status} — Surveillance des dossiers indisponible : {error}");
+                    let (_sender, results) = mpsc::channel();
+                    (None, results)
+                }
+            };
         let engine = Arc::new(Mutex::new(engine));
         let exit_requested = Arc::new(AtomicBool::new(false));
         let (tray_update_sender, tray_updates) = mpsc::channel();
@@ -265,21 +270,23 @@ impl App {
                     display: config.display.clone(),
                     settings: config.mpv_settings.clone(),
                 }),
-            rotation: config
-                .rotation_interval_minutes
-                .map(|minutes| Duration::from_secs(u64::from(minutes) * 60)),
+            rotation,
             library: config.library.clone(),
         }));
+        let behavior_ctx = ctx.clone();
+        let behavior_hidden = ui_hidden.clone();
         crate::workerw::spawn_behavior_worker(
             engine.clone(),
             behavior.clone(),
             tray_update_sender.clone(),
+            move || repaint_if_visible(&behavior_ctx, &behavior_hidden),
         );
         let tray = match TrayController::new(
             tray_update_sender,
             ctx.clone(),
             engine.clone(),
             exit_requested.clone(),
+            ui_hidden.clone(),
         ) {
             Ok(tray) => Some(tray),
             Err(error) => {
@@ -300,7 +307,6 @@ impl App {
             watch_folder_requests,
             watch_results,
             displays,
-            next_rotation_at,
             behavior,
             search_query: String::new(),
             media_filter: MediaFilter::All,
@@ -313,6 +319,9 @@ impl App {
             tray_updates,
             exit_requested,
             window_hidden: false,
+            hide_window_pending: false,
+            hide_window_deadline: None,
+            ui_hidden,
         }
     }
 
@@ -341,13 +350,6 @@ impl App {
                 self.thumbnails.remove(&evicted);
             }
             self.thumbnails.insert(result.path, state);
-        }
-        if self
-            .thumbnails
-            .values()
-            .any(|state| matches!(state, ThumbnailState::Loading))
-        {
-            ctx.request_repaint_after(Duration::from_millis(100));
         }
     }
 
@@ -493,9 +495,6 @@ impl App {
             }) {
                 Ok(()) => {
                     self.save_config("Fond appliqué".to_string());
-                    if let Err(error) = self.reset_rotation_timer() {
-                        self.status = error;
-                    }
                 }
                 Err(err) => self.status = err,
             }
@@ -526,9 +525,6 @@ impl App {
                     });
                 }
                 self.save_config("Fond appliqué".to_string());
-                if let Err(error) = self.reset_rotation_timer() {
-                    self.status = error;
-                }
             }
             Err(err) => self.status = err,
         }
@@ -584,28 +580,6 @@ fn rotation_period(minutes: Option<u32>) -> Result<Option<Duration>, String> {
             "L'intervalle de rotation doit être compris entre 1 et {MAX_ROTATION_INTERVAL_MINUTES} minutes"
         )),
     }
-}
-
-fn rotation_deadline(minutes: Option<u32>) -> Result<Option<Instant>, String> {
-    rotation_period(minutes)?
-        .map(|period| {
-            Instant::now()
-                .checked_add(period)
-                .ok_or_else(|| "L'intervalle de rotation est trop long".to_string())
-        })
-        .transpose()
-}
-
-fn next_library_index(library: &[PathBuf], selected: Option<&PathBuf>) -> Option<usize> {
-    if library.len() < 2 {
-        return None;
-    }
-    let Some(current_index) =
-        selected.and_then(|selected| library.iter().position(|path| path == selected))
-    else {
-        return Some(0);
-    };
-    Some((current_index + 1) % library.len())
 }
 
 fn badge(ui: &mut egui::Ui, text: &str, color: Color32) {
@@ -666,6 +640,7 @@ fn apply_theme(ctx: &egui::Context) {
     ] {
         widget.corner_radius = 8.0.into();
     }
+
     ctx.set_visuals(visuals);
 
     ctx.style_mut(|style| {
@@ -675,13 +650,17 @@ fn apply_theme(ctx: &egui::Context) {
     });
 }
 
+fn repaint_if_visible(ctx: &egui::Context, ui_hidden: &AtomicBool) {
+    if !ui_hidden.load(Ordering::Acquire) {
+        ctx.request_repaint();
+    }
+}
+
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_tray_updates(ctx);
         if self.exit_requested.load(Ordering::Acquire) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        } else {
-            self.poll_rotation();
         }
         self.poll_watched_folders();
         if self.window_hidden && !self.exit_requested.load(Ordering::Acquire) {
@@ -1240,7 +1219,7 @@ impl eframe::App for App {
         }
         if rotation_changed {
             self.config.rotation_interval_minutes = rotation_enabled.then_some(rotation_minutes);
-            match self.reset_rotation_timer() {
+            match self.update_rotation_behavior() {
                 Ok(()) => self.save_config(match self.config.rotation_interval_minutes {
                     Some(minutes) => {
                         format!("Rotation automatique activée : toutes les {minutes} min")
@@ -1257,10 +1236,6 @@ impl eframe::App for App {
             if let Ok(mut behavior) = self.behavior.lock() {
                 behavior.fullscreen = self.config.fullscreen_behavior();
                 behavior.maximized = self.config.maximized_behavior();
-                behavior.rotation = self
-                    .config
-                    .rotation_interval_minutes
-                    .map(|minutes| Duration::from_secs(u64::from(minutes) * 60));
                 behavior.library = self.config.library.clone();
             }
         }
@@ -1302,9 +1277,6 @@ impl eframe::App for App {
         }
         if want_toggle {
             self.play_pause();
-        }
-        if let Some(deadline) = self.next_rotation_at {
-            ctx.request_repaint_after(deadline.saturating_duration_since(Instant::now()));
         }
     }
 }
@@ -1355,8 +1327,7 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_CACHED_THUMBNAILS, MAX_ROTATION_INTERVAL_MINUTES, next_library_index,
-        remember_thumbnail, rotation_period,
+        MAX_CACHED_THUMBNAILS, MAX_ROTATION_INTERVAL_MINUTES, remember_thumbnail, rotation_period,
     };
     use std::collections::VecDeque;
     use std::path::PathBuf;
@@ -1376,20 +1347,6 @@ mod tests {
         );
         assert!(rotation_period(Some(0)).is_err());
         assert!(rotation_period(Some(MAX_ROTATION_INTERVAL_MINUTES + 1)).is_err());
-    }
-
-    #[test]
-    fn rotation_moves_forward_and_wraps_to_the_first_library_item() {
-        let library = [
-            PathBuf::from("first.mp4"),
-            PathBuf::from("second.mp4"),
-            PathBuf::from("third.mp4"),
-        ];
-
-        assert_eq!(next_library_index(&library, Some(&library[0])), Some(1));
-        assert_eq!(next_library_index(&library, Some(&library[2])), Some(0));
-        assert_eq!(next_library_index(&library, None), Some(0));
-        assert_eq!(next_library_index(&library[..1], Some(&library[0])), None);
     }
 
     #[test]

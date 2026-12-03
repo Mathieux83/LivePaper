@@ -133,7 +133,9 @@ pub fn filtered_library(
     items.into_iter().map(|(index, _)| index).collect()
 }
 
-pub fn start_folder_watcher() -> io::Result<(Sender<Vec<PathBuf>>, Receiver<FolderScanResult>)> {
+pub fn start_folder_watcher(
+    wake_ui: impl Fn() + Send + Sync + 'static,
+) -> io::Result<(Sender<Vec<PathBuf>>, Receiver<FolderScanResult>)> {
     let (folder_sender, folder_requests) = mpsc::channel::<Vec<PathBuf>>();
     let (result_sender, results) = mpsc::channel();
     thread::Builder::new()
@@ -179,6 +181,7 @@ pub fn start_folder_watcher() -> io::Result<(Sender<Vec<PathBuf>>, Receiver<Fold
                     {
                         return;
                     }
+                    wake_ui();
                 }
                 next_scan = Instant::now() + WATCH_INTERVAL;
             }
@@ -256,7 +259,7 @@ mod tests {
         let media_path = root.join("new-wallpaper.mp4");
         fs::write(&media_path, []).expect("create media fixture");
 
-        let (requests, results) = start_folder_watcher().expect("start folder watcher");
+        let (requests, results) = start_folder_watcher(|| {}).expect("start folder watcher");
         requests
             .send(vec![root.clone()])
             .expect("register watched directory");

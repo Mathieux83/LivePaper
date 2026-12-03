@@ -67,7 +67,7 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 
 ## P3 — Finition
 
-- [~] **P3-00 — Optimisation** : cache de 96 textures (~13,5 Mio bruts), réductions d'allocations/sondages et suppression du réveil UI périodique en tray ; mesures initiales révèlent 6,24 % CPU LivePaper en tray vidéo (mpv : 0,23 %), comparaison après changement restante.
+- [~] **P3-00 — Optimisation** : cache de 96 textures (~13,5 Mio bruts), réductions d'allocations, réveils UI événementiels et libération des miniatures en tray ; le second relevé confirme un thread principal saturé en tray, validation runtime du correctif et profilage complémentaire restants.
 - [ ] **P3-01 — README à jour** : nom, captures d'écran, installation de mpv, exemples CLI, dépannage. Corriger la mention « native-windows-gui » (le projet utilise egui).
 - [ ] **P3-02 — Supprimer ou régénérer `Structure.md`** (contient un chemin local personnel) ; ajouter `.gitignore` utile.
 - [ ] **P3-03 — Icône d'application** et métadonnées de l'exécutable Windows (`winres` / `embed-resource`).
@@ -85,6 +85,7 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 
 ## Journal (le plus récent en premier)
 
+- **2026-12-03** — P3-00, mesures 1/2 comparées : le lot 2 montre 6,25 % CPU LivePaper en tray pour vidéo et image, 0 % fenêtre ouverte ; le thread `main` consomme 5 s CPU sur 5 s. En vidéo, LivePaper varie de 0,07 Mio de RAM et garde 15,9 Mio de VRAM ; mpv conserve ~562 Mio de VRAM (sa RAM augmente de 8,6 Mio dans le premier essai). Suppression des repaint différés, réveils événementiels, fermeture du viewport différée d'une frame et cache de miniatures vidé au masquage ; `fmt`, clippy, build et 40 tests passent, mesure après redémarrage restant nécessaire.
 - **2026-12-03** — P3-00 : analyse des huit relevés (2 par scénario) : LivePaper atteint 6,24 % CPU en tray vidéo contre 0,01 % fenêtre ouverte ; mpv reste comparable (0,23 % contre 0,55 %), RAM/GPU/VRAM stables. Suppression du repaint UI toutes les 250 ms quand masquée ; `fmt`, clippy, build et 40 tests passent, mesures après changement et profilage complémentaire restent à faire.
 - **2026-12-03** — P3-00, vidéo avec fenêtre ouverte (10 s) : LivePaper 0 % CPU / 105 Mio WS ; mpv 0,49 % CPU / 302 Mio WS moyen (353 Mio pic), GPU 3D 21,3 %, VideoDecode 17 %, mémoire GPU dédiée 562 Mio et partagée 146 Mio ; mesures image et tray en attente.
 - **2026-12-03** — P3-00 en cours : cache de miniatures borné à 96 textures, filtrage sans copie de chemins ni allocations d'extensions, et sondages de fenêtres/copies de bibliothèque évités sans comportement actif ; `fmt`, clippy, build et 40 tests passent, mesures runtime CPU/RAM/GPU restant à faire.

@@ -523,6 +523,7 @@ pub fn spawn_behavior_worker(
     engine: Arc<Mutex<Engine>>,
     state: Arc<Mutex<BehaviorConfig>>,
     updates: Sender<TrayUpdate>,
+    wake_ui: impl Fn() + Send + Sync + 'static,
 ) {
     let _ = std::thread::Builder::new()
         .name("livepaper-window-behavior".to_string())
@@ -530,12 +531,27 @@ pub fn spawn_behavior_worker(
             let mut stopped_by_behavior = false;
             let mut window_behavior_was_enabled = false;
             let mut last_rotation = std::time::Instant::now();
+            let mut last_rotation_period = None;
+            let mut last_rotation_media = None;
             loop {
                 std::thread::sleep(BEHAVIOR_POLL_INTERVAL);
-                let (fullscreen, maximized, rotation) = match state.lock() {
-                    Ok(state) => (state.fullscreen, state.maximized, state.rotation),
+                let (fullscreen, maximized, rotation, rotation_media) = match state.lock() {
+                    Ok(state) => (
+                        state.fullscreen,
+                        state.maximized,
+                        state.rotation,
+                        state
+                            .background
+                            .as_ref()
+                            .map(|background| background.media.clone()),
+                    ),
                     Err(_) => return,
                 };
+                if rotation != last_rotation_period || rotation_media != last_rotation_media {
+                    last_rotation = std::time::Instant::now();
+                    last_rotation_period = rotation;
+                    last_rotation_media = rotation_media;
+                }
                 let window_behavior_enabled =
                     fullscreen != WindowBehavior::Continue || maximized != WindowBehavior::Continue;
                 if !window_behavior_enabled
@@ -549,9 +565,14 @@ pub fn spawn_behavior_worker(
                     match foreground_window_state() {
                         Ok(foreground) => foreground,
                         Err(error) => {
-                            let _ = updates.send(TrayUpdate::Status(format!(
-                                "Détection des fenêtres indisponible : {error}"
-                            )));
+                            if updates
+                                .send(TrayUpdate::Status(format!(
+                                    "Détection des fenêtres indisponible : {error}"
+                                )))
+                                .is_ok()
+                            {
+                                wake_ui();
+                            }
                             continue;
                         }
                     }
@@ -671,7 +692,9 @@ pub fn spawn_behavior_worker(
                                 Ok(()) => {
                                     message =
                                         Some(format!("Rotation automatique : {}", next.display()));
-                                    let _ = updates.send(TrayUpdate::Selected(next.clone()));
+                                    if updates.send(TrayUpdate::Selected(next.clone())).is_ok() {
+                                        wake_ui();
+                                    }
                                     if let Ok(mut state) = state.lock()
                                         && let Some(background) = state.background.as_mut()
                                     {
@@ -687,8 +710,10 @@ pub fn spawn_behavior_worker(
                     }
                 }
 
-                if let Some(message) = message {
-                    let _ = updates.send(TrayUpdate::Status(message));
+                if let Some(message) = message
+                    && updates.send(TrayUpdate::Status(message)).is_ok()
+                {
+                    wake_ui();
                 }
             }
         });
@@ -698,8 +723,9 @@ pub fn spawn_behavior_worker(
 mod tests {
     use super::{
         DisplayInfo, DisplayRect, ForegroundWindowState, available_displays,
-        classify_foreground_window, display_bounds, rect_covers_display,
+        classify_foreground_window, display_bounds, next_media, rect_covers_display,
     };
+    use std::path::PathBuf;
 
     fn display(device: &str, rect: DisplayRect) -> DisplayInfo {
         DisplayInfo {
@@ -709,6 +735,25 @@ mod tests {
             primary: false,
             rect,
         }
+    }
+
+    #[test]
+    fn rotation_advances_to_the_next_media_and_wraps() {
+        let library = [
+            PathBuf::from("first.mp4"),
+            PathBuf::from("second.mp4"),
+            PathBuf::from("third.mp4"),
+        ];
+
+        assert_eq!(
+            next_media(&library, &library[0]),
+            Some(PathBuf::from("second.mp4"))
+        );
+        assert_eq!(
+            next_media(&library, &library[2]),
+            Some(PathBuf::from("first.mp4"))
+        );
+        assert_eq!(next_media(&library[..1], &library[0]), None);
     }
 
     #[test]
