@@ -54,8 +54,7 @@ impl TrayController {
                 format!("Création du menu de zone de notification impossible : {err}")
             })?;
 
-        let icon =
-            tray_icon().map_err(|err| format!("Icône de zone de notification invalide : {err}"))?;
+        let icon = tray_icon()?;
         let tray_icon = TrayIconBuilder::new()
             .with_tooltip("LivePaper")
             .with_menu(Box::new(menu))
@@ -335,25 +334,13 @@ impl Drop for TrayController {
     }
 }
 
-fn tray_icon() -> Result<Icon, tray_icon::BadIcon> {
-    const SIZE: usize = 16;
-    let accent = crate::theme::ACCENT.to_array();
-    let glyph = crate::theme::TRAY_GLYPH;
-    let mut rgba = vec![0; SIZE * SIZE * 4];
-
-    for y in 2..14 {
-        for x in 2..14 {
-            let color = if (y == 5 || y == 10) && (4..12).contains(&x) {
-                glyph
-            } else {
-                accent
-            };
-            let index = (y * SIZE + x) * 4;
-            rgba[index..index + 4].copy_from_slice(&color);
-        }
-    }
-
-    Icon::from_rgba(rgba, SIZE as u32, SIZE as u32)
+fn tray_icon() -> Result<Icon, String> {
+    let image = image::load_from_memory(include_bytes!("../assets/icon.png"))
+        .map_err(|err| format!("Icône de l'application illisible : {err}"))?
+        .to_rgba8();
+    let resized = image::imageops::resize(&image, 32, 32, image::imageops::FilterType::Lanczos3);
+    Icon::from_rgba(resized.into_raw(), 32, 32)
+        .map_err(|err| format!("Icône de la zone de notification invalide : {err}"))
 }
 
 #[cfg(test)]

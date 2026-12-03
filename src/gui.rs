@@ -1308,10 +1308,23 @@ fn show_thumbnail(ui: &mut egui::Ui, state: Option<&ThumbnailState>) {
     );
 }
 
+fn load_window_icon() -> egui::IconData {
+    let image = image::load_from_memory(include_bytes!("../assets/icon.png"))
+        .expect("icône de l'application illisible")
+        .to_rgba8();
+    let (width, height) = image.dimensions();
+    egui::IconData {
+        rgba: image.into_raw(),
+        width,
+        height,
+    }
+}
+
 pub fn run() {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title(crate::workerw::APP_WINDOW_TITLE)
+            .with_title("LivePaper")
+            .with_icon(std::sync::Arc::new(load_window_icon()))
             .with_inner_size([780.0, 540.0])
             .with_min_inner_size([580.0, 380.0]),
         ..Default::default()
