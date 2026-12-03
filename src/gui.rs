@@ -1,9 +1,14 @@
 use crate::config::Config;
 use crate::engine::Engine;
 use crate::media::{self, EXTENSIONS};
+use crate::thumbnail::{self, ThumbnailRequest, ThumbnailResult};
 use eframe::egui::{self, Align, Color32, Layout, RichText, Stroke, vec2};
 use rand::RngExt;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread;
+use std::time::Duration;
 
 const BG: Color32 = Color32::from_rgb(17, 17, 24);
 const CARD: Color32 = Color32::from_rgb(28, 28, 40);
@@ -20,11 +25,20 @@ enum Action {
     Remove(usize),
 }
 
+enum ThumbnailState {
+    Loading,
+    Ready(egui::TextureHandle),
+    Unavailable(String),
+}
+
 struct App {
     config: Config,
     engine: Engine,
     status: String,
     mpv_error: Option<String>,
+    thumbnails: HashMap<PathBuf, ThumbnailState>,
+    thumbnail_requests: Sender<ThumbnailRequest>,
+    thumbnail_results: Receiver<ThumbnailResult>,
 }
 
 impl App {
@@ -82,11 +96,68 @@ impl App {
         {
             status = err;
         }
+        let (thumbnail_requests, request_receiver) = mpsc::channel();
+        let (result_sender, thumbnail_results) = mpsc::channel();
+        if let Err(err) = thread::Builder::new()
+            .name("livepaper-thumbnails".to_string())
+            .spawn(move || thumbnail::run_worker(request_receiver, result_sender))
+        {
+            status = format!("{status} — Chargement des miniatures impossible : {err}");
+        }
         Self {
             config,
             engine,
             status,
             mpv_error,
+            thumbnails: HashMap::new(),
+            thumbnail_requests,
+            thumbnail_results,
+        }
+    }
+
+    fn poll_thumbnails(&mut self, ctx: &egui::Context) {
+        while let Ok(result) = self.thumbnail_results.try_recv() {
+            if !self.config.library.contains(&result.path) {
+                continue;
+            }
+            let state = match result.result {
+                Ok(thumbnail) => {
+                    let image =
+                        egui::ColorImage::from_rgba_unmultiplied(thumbnail.size, &thumbnail.rgba);
+                    let texture = ctx.load_texture(
+                        format!("thumbnail:{}", result.path.display()),
+                        image,
+                        egui::TextureOptions::LINEAR,
+                    );
+                    ThumbnailState::Ready(texture)
+                }
+                Err(error) => ThumbnailState::Unavailable(error),
+            };
+            self.thumbnails.insert(result.path, state);
+        }
+        if self
+            .thumbnails
+            .values()
+            .any(|state| matches!(state, ThumbnailState::Loading))
+        {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+    }
+
+    fn request_thumbnail(&mut self, path: PathBuf) {
+        self.thumbnails
+            .insert(path.clone(), ThumbnailState::Loading);
+        let request = ThumbnailRequest {
+            path: path.clone(),
+            mpv_path: self.config.mpv_path(),
+        };
+        if let Err(error) = self.thumbnail_requests.send(request) {
+            self.thumbnails.insert(
+                path,
+                ThumbnailState::Unavailable(format!(
+                    "Chargement de la miniature impossible : {error}"
+                )),
+            );
         }
     }
 
@@ -161,6 +232,7 @@ impl App {
     fn remove(&mut self, index: usize) {
         if index < self.config.library.len() {
             let removed = self.config.library.remove(index);
+            self.thumbnails.remove(&removed);
             if self.config.selected.as_ref() == Some(&removed) {
                 self.config.selected = None;
             }
@@ -227,6 +299,7 @@ fn apply_theme(ctx: &egui::Context) {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_thumbnails(ctx);
         let dropped: Vec<PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files
@@ -252,6 +325,8 @@ impl eframe::App for App {
         let mut want_choose_mpv = false;
         let mut want_random = false;
         let mut want_stop = false;
+        let mut visible_paths_without_thumbnails = Vec::new();
+        let mut queued_thumbnail_paths = HashSet::new();
 
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(BG).inner_margin(20.0))
@@ -313,7 +388,7 @@ impl eframe::App for App {
                                 .map(|p| p.display().to_string())
                                 .unwrap_or_default();
 
-                            egui::Frame::new()
+                            let card = egui::Frame::new()
                                 .fill(CARD)
                                 .stroke(stroke)
                                 .corner_radius(12.0)
@@ -321,6 +396,7 @@ impl eframe::App for App {
                                 .show(ui, |ui| {
                                     ui.set_width(ui.available_width());
                                     ui.horizontal(|ui| {
+                                        show_thumbnail(ui, self.thumbnails.get(path));
                                         if media::is_video(path) {
                                             badge(ui, "VIDÉO", VIDEO);
                                         } else {
@@ -351,6 +427,12 @@ impl eframe::App for App {
                                         );
                                     });
                                 });
+                            if ui.is_rect_visible(card.response.rect)
+                                && !self.thumbnails.contains_key(path)
+                                && queued_thumbnail_paths.insert(path.clone())
+                            {
+                                visible_paths_without_thumbnails.push(path.clone());
+                            }
                         }
                     });
 
@@ -401,6 +483,9 @@ impl eframe::App for App {
                 });
             });
 
+        for path in visible_paths_without_thumbnails {
+            self.request_thumbnail(path);
+        }
         match action {
             Some(Action::Apply(i)) => self.apply(i),
             Some(Action::Remove(i)) => self.remove(i),
@@ -422,6 +507,26 @@ impl eframe::App for App {
             self.play_pause();
         }
     }
+}
+
+fn show_thumbnail(ui: &mut egui::Ui, state: Option<&ThumbnailState>) {
+    let size = vec2(96.0, 54.0);
+    ui.allocate_ui_with_layout(
+        size,
+        Layout::centered_and_justified(egui::Direction::LeftToRight),
+        |ui| match state {
+            Some(ThumbnailState::Ready(texture)) => {
+                ui.add(egui::Image::new(texture).max_size(size));
+            }
+            Some(ThumbnailState::Unavailable(error)) => {
+                ui.label(RichText::new("Aperçu indisponible").size(10.0).color(MUTED))
+                    .on_hover_text(error);
+            }
+            Some(ThumbnailState::Loading) | None => {
+                ui.label(RichText::new("Chargement…").size(10.0).color(MUTED));
+            }
+        },
+    );
 }
 
 pub fn run() {

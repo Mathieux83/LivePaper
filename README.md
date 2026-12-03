@@ -2,6 +2,8 @@
 
 Fond d'écran vidéo ou image local pour Windows, basé sur mpv et egui.
 
+La bibliothèque affiche des miniatures d'images et la première frame des vidéos ; leur génération est asynchrone et le cache est conservé localement.
+
 ## Prerequis
 
 - Rust 1.95 ou plus récent

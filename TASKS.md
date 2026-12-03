@@ -8,10 +8,10 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 
 ## État actuel
 
-- **Dernière mise à jour** : 2026-12-03 (P1-03 à P1-09 terminés)
-- **Compile** : vérifié (`fmt`, `clippy -D warnings`, `build`, 16 tests)
-- **Testé sous Windows** : IPC mpv vérifiée localement ; nouveau sélecteur mpv non vérifié visuellement ; exécution CI distante en attente
-- **Fonctionnel** : GUI, CLI, bibliothèque, drag & drop, pause / reprise via IPC mpv (nouveau)
+- **Dernière mise à jour** : 2026-12-03 (P2-01 terminé)
+- **Compile** : vérifié (`fmt`, `clippy -D warnings`, `build`, 18 tests)
+- **Testé sous Windows** : extraction d'une frame vidéo avec mpv vérifiée ; miniatures GUI non vérifiées visuellement ; exécution CI distante à confirmer
+- **Fonctionnel** : GUI, CLI, bibliothèque, miniatures asynchrones et cache local, drag & drop, pause / reprise via IPC mpv
 - **Régression connue** : aucune pour P0-01
 - **Bug CLI** : P0-05 corrigé (binaire console natif, sortie CLI flushée)
 
@@ -52,7 +52,7 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 
 ## P2 — Fonctionnalités et UX
 
-- [ ] **P2-01 — Miniatures** dans la bibliothèque (image directe, première frame pour les vidéos), chargées de façon asynchrone et mises en cache.
+- [x] **P2-01 — Miniatures** d'images et première frame vidéo générées en arrière-plan, avec cache disque indexé par le chemin et les métadonnées ; 18 tests et contrôles Rust passent, UI non vérifiée visuellement.
 - [ ] **P2-02 — Icône de zone de notification** (tray) : appliquer / pause / arrêter / aléatoire sans ouvrir la fenêtre ; fermer la fenêtre sans tuer le fond.
 - [ ] **P2-03 — Démarrage automatique avec Windows** (option) équivalant à `--apply-last`.
 - [ ] **P2-04 — Multi-écrans** : choix de l'écran cible ou même fond partout.
@@ -84,6 +84,7 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 
 ## Journal (le plus récent en premier)
 
+- **2026-12-03** — P2-01 terminé : miniatures asynchrones avec cache local, décodage direct des images et extraction mpv de la première frame vidéo ; `fmt`, clippy, build et 18 tests passent, extraction mpv vérifiée sous Windows, affichage GUI non vérifié visuellement.
 - **2026-12-03** — P1-09 terminé : vérification de la cohérence Rust 1.95 entre `Cargo.toml` et `README.md` ; la documentation était déjà à jour.
 - **2026-12-03** — P1-08 terminé : sauvegarde `.bak`, préservation et signalement des configs corrompues, valeurs serde par défaut ; 15 tests, clippy et build passent.
 - **2026-12-03** — P1-07 terminé : pause synchronisée avec `get_property`, réponses IPC corrélées malgré les événements mpv, processus détachés vérifiés et pipes uniques ; protocole vérifié contre mpv local, 13 tests passent.

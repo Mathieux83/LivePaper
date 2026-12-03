@@ -2,6 +2,7 @@ mod config;
 mod engine;
 mod gui;
 mod media;
+mod thumbnail;
 mod workerw;
 
 use clap::Parser;
