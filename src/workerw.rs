@@ -3,10 +3,13 @@ use std::time::Duration;
 use winapi::shared::minwindef::{BOOL, FALSE, LPARAM, TRUE};
 use winapi::shared::windef::{HWND, RECT};
 use winapi::um::winuser::{
-    EnumWindows, FindWindowExW, FindWindowW, GWL_EXSTYLE, GetClientRect, GetWindowLongW, LWA_ALPHA,
-    SMTO_NORMAL, SWP_NOACTIVATE, SWP_SHOWWINDOW, SendMessageTimeoutW, SetLayeredWindowAttributes,
-    SetWindowLongW, SetWindowPos, WS_EX_LAYERED,
+    EnumWindows, FindWindowExW, FindWindowW, GWL_EXSTYLE, GetClientRect, GetWindowLongW,
+    GetWindowTextW, GetWindowThreadProcessId, LWA_ALPHA, SMTO_NORMAL, SW_RESTORE, SW_SHOW,
+    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SendMessageTimeoutW, SetForegroundWindow,
+    SetLayeredWindowAttributes, SetWindowLongW, SetWindowPos, ShowWindow, WS_EX_LAYERED,
 };
+
+pub const APP_WINDOW_TITLE: &str = "LivePaper";
 
 pub struct Target {
     pub parent: HWND,
@@ -15,6 +18,67 @@ pub struct Target {
 
 fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+struct OwnWindowSearch {
+    pid: u32,
+    found: HWND,
+}
+
+unsafe extern "system" fn find_own_window_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    // SAFETY: EnumWindows passes the pointer supplied by find_main_window for
+    // the duration of this synchronous callback.
+    unsafe {
+        let search = &mut *(lparam as *mut OwnWindowSearch);
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid != search.pid {
+            return TRUE;
+        }
+
+        let mut title = [0u16; 256];
+        let len = GetWindowTextW(hwnd, title.as_mut_ptr(), title.len() as i32);
+        if len > 0 && String::from_utf16_lossy(&title[..len as usize]) == APP_WINDOW_TITLE {
+            search.found = hwnd;
+            return FALSE;
+        }
+        TRUE
+    }
+}
+
+pub fn find_main_window() -> Option<HWND> {
+    // SAFETY: EnumWindows reads the search state only during this call.
+    unsafe {
+        let mut search = OwnWindowSearch {
+            pid: std::process::id(),
+            found: ptr::null_mut(),
+        };
+        EnumWindows(Some(find_own_window_proc), &mut search as *mut _ as LPARAM);
+        (!search.found.is_null()).then_some(search.found)
+    }
+}
+
+pub fn show_main_window() -> bool {
+    let Some(hwnd) = find_main_window() else {
+        return false;
+    };
+    // SAFETY: the HWND belongs to this process and was found by title.
+    unsafe {
+        ShowWindow(hwnd, SW_SHOW);
+        ShowWindow(hwnd, SW_RESTORE);
+        SetForegroundWindow(hwnd) != 0
+    }
+}
+
+pub fn wake_main_window() -> bool {
+    let Some(hwnd) = find_main_window() else {
+        return false;
+    };
+    // SAFETY: the HWND belongs to this process and was found by title.
+    unsafe {
+        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    }
+    true
 }
 
 pub fn find_target() -> Option<Target> {

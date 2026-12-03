@@ -9,9 +9,9 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 ## État actuel
 
 - **Dernière mise à jour** : 2026-12-03 (P2-02 terminé)
-- **Compile** : vérifié (`fmt`, `clippy -D warnings`, `build`, 20 tests)
-- **Testé sous Windows** : extraction d'une frame vidéo avec mpv vérifiée ; tray compilé mais non vérifié visuellement ; exécution CI distante à confirmer
-- **Fonctionnel** : GUI, CLI, bibliothèque, miniatures asynchrones et cache local, actions par zone de notification, drag & drop, pause / reprise via IPC mpv
+- **Compile** : `fmt`, `clippy -D warnings`, `build`, 21 tests et build Release passent
+- **Testé sous Windows** : l'utilisateur confirme les commandes tray, y compris « Quitter et arrêter »
+- **Fonctionnel** : GUI, CLI, bibliothèque, miniatures asynchrones et cache local, drag & drop, pause / reprise via IPC mpv et commandes tray
 - **Régression connue** : aucune pour P0-01
 - **Bug CLI** : P0-05 corrigé (binaire console natif, sortie CLI flushée)
 
@@ -53,7 +53,7 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 ## P2 — Fonctionnalités et UX
 
 - [x] **P2-01 — Miniatures** d'images et première frame vidéo générées en arrière-plan, avec cache disque indexé par le chemin et les métadonnées ; 18 tests et contrôles Rust passent, UI non vérifiée visuellement.
-- [x] **P2-02 — Icône de zone de notification** : menu pour appliquer, lecture/pause, aléatoire, arrêter et quitter ; fermer la fenêtre la masque sans arrêter le fond. Build et 20 tests passent ; tray non vérifié visuellement sous Windows.
+- [x] **P2-02 — Icône de zone de notification** : commandes, réouverture et fermeture complète de l'application confirmées par l'utilisateur ; 21 tests et contrôles Rust passent.
 - [ ] **P2-03 — Démarrage automatique avec Windows** (option) équivalant à `--apply-last`.
 - [ ] **P2-04 — Multi-écrans** : choix de l'écran cible ou même fond partout.
 - [ ] **P2-05 — Rotation automatique** à intervalle configurable.
@@ -63,7 +63,6 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 - [ ] **P2-09 — Ajout de dossiers depuis l'UI** (aujourd'hui seule la CLI accepte un dossier).
 - [ ] **P2-10 — Confirmation / annulation** avant la suppression d'un fond de la bibliothèque.
 - [ ] **P2-11 — Raccourcis clavier** pour les actions principales.
-- [ ] **P2-12 - Executer en fond.** Le projet doit pas se fermer mais se réduire dans la barre des taches pour qu'il puisse continuer a fonctionner et que le mpv continue de tourner avec le fond actuel.
 
 ## P3 — Finition
 
@@ -84,6 +83,9 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 
 ## Journal (le plus récent en premier)
 
+- **2026-12-03** — P2-02 terminé : fenêtre ciblée par PID et titre, réveillée sans activation, puis fermeture egui ; l'utilisateur confirme que le processus et le tray se ferment, `fmt`, clippy, build, 21 tests et Release passent.
+- **2026-12-03** — P2-02 corrigé : commandes tray indépendantes de l'UI cachée, réouverture Win32 et clic gauche/double-clic ; `fmt`, clippy, build, 21 tests et release passent, interactions tray non testées sous Windows.
+- **2026-12-03** — P2-02 repris après confirmation que le processus reste actif mais ignore les clics : commandes déplacées dans un worker avec accès moteur partagé, réouverture via Win32 et clic gauche ajoutés ; tests Rust passent, essai UI en attente.
 - **2026-12-03** — P2-02 terminé : ajout du menu tray et de la fermeture en mode masqué ; `fmt`, clippy, build et 20 tests passent, test visuel Windows restant.
 - **2026-12-03** — P2-01 terminé : miniatures asynchrones avec cache local, décodage direct des images et extraction mpv de la première frame vidéo ; `fmt`, clippy, build et 18 tests passent, extraction mpv vérifiée sous Windows, affichage GUI non vérifié visuellement.
 - **2026-12-03** — P1-09 terminé : vérification de la cohérence Rust 1.95 entre `Cargo.toml` et `README.md` ; la documentation était déjà à jour.

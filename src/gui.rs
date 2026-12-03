@@ -2,12 +2,14 @@ use crate::config::Config;
 use crate::engine::Engine;
 use crate::media::{self, EXTENSIONS};
 use crate::thumbnail::{self, ThumbnailRequest, ThumbnailResult};
-use crate::tray::{TrayCommand, TrayController};
+use crate::tray::{TrayController, TrayUpdate};
 use eframe::egui::{self, Align, Color32, Layout, RichText, Stroke, vec2};
 use rand::RngExt;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
@@ -34,18 +36,31 @@ enum ThumbnailState {
 
 struct App {
     config: Config,
-    engine: Engine,
+    engine: Arc<Mutex<Engine>>,
     status: String,
     mpv_error: Option<String>,
     thumbnails: HashMap<PathBuf, ThumbnailState>,
     thumbnail_requests: Sender<ThumbnailRequest>,
     thumbnail_results: Receiver<ThumbnailResult>,
     tray: Option<TrayController>,
-    tray_commands: Receiver<TrayCommand>,
-    exit_requested: bool,
+    tray_updates: Receiver<TrayUpdate>,
+    exit_requested: Arc<AtomicBool>,
+    window_hidden: bool,
 }
 
 impl App {
+    fn lock_engine(&self) -> Result<MutexGuard<'_, Engine>, String> {
+        self.engine
+            .lock()
+            .map_err(|_| "Contrôle du moteur mpv indisponible".to_string())
+    }
+
+    fn engine_state(&self) -> Result<(bool, bool), String> {
+        let mut engine = self.lock_engine()?;
+        let running = engine.is_running()?;
+        Ok((running, engine.is_paused()))
+    }
+
     fn selected_index(&self) -> Option<usize> {
         self.config
             .selected
@@ -59,14 +74,20 @@ impl App {
     }
 
     fn play_pause(&mut self) {
-        match self.engine.is_running() {
+        match self
+            .lock_engine()
+            .and_then(|mut engine| engine.is_running())
+        {
             Ok(false) => match self.selected_index() {
                 Some(i) => self.apply(i),
                 None => self.status = "Bibliothèque vide".to_string(),
             },
-            Ok(true) => match self.engine.toggle_pause() {
-                Ok(()) => {
-                    self.status = if self.engine.is_paused() {
+            Ok(true) => match self.lock_engine().and_then(|mut engine| {
+                engine.toggle_pause()?;
+                Ok(engine.is_paused())
+            }) {
+                Ok(paused) => {
+                    self.status = if paused {
                         "En pause".to_string()
                     } else {
                         "Lecture".to_string()
@@ -78,46 +99,27 @@ impl App {
         }
     }
 
-    fn apply_selected(&mut self) {
-        match self.selected_index() {
-            Some(index) => self.apply(index),
-            None => self.status = "Bibliothèque vide".to_string(),
-        }
-    }
-
-    fn poll_tray_commands(&mut self, ctx: &egui::Context) {
-        while let Ok(command) = self.tray_commands.try_recv() {
-            match command {
-                TrayCommand::ShowWindow => {
+    fn poll_tray_updates(&mut self, ctx: &egui::Context) {
+        while let Ok(update) = self.tray_updates.try_recv() {
+            match update {
+                TrayUpdate::ShowWindow => {
+                    self.window_hidden = false;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                 }
-                TrayCommand::ApplySelected => self.apply_selected(),
-                TrayCommand::TogglePause => self.play_pause(),
-                TrayCommand::Random => self.random(),
-                TrayCommand::Stop => self.stop(),
-                TrayCommand::Quit => match self.engine.stop_all() {
-                    Ok(()) => {
-                        self.status = "Lecture arrêtée".to_string();
-                        self.exit_requested = true;
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
-                    Err(error) => {
-                        self.status = error;
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                    }
-                },
+                TrayUpdate::Status(status) => self.status = status,
+                TrayUpdate::Selected(path) => self.config.selected = Some(path),
             }
         }
 
         if self.tray.is_some()
-            && !self.exit_requested
+            && !self.exit_requested.load(Ordering::Acquire)
             && ctx.input(|input| input.viewport().close_requested())
         {
             self.status = "Fenêtre masquée dans la zone de notification".to_string();
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            self.window_hidden = true;
         }
     }
 
@@ -151,8 +153,15 @@ impl App {
         {
             status = format!("{status} — Chargement des miniatures impossible : {err}");
         }
-        let (tray_sender, tray_commands) = mpsc::channel();
-        let tray = match TrayController::new(tray_sender, ctx.clone()) {
+        let engine = Arc::new(Mutex::new(engine));
+        let exit_requested = Arc::new(AtomicBool::new(false));
+        let (tray_update_sender, tray_updates) = mpsc::channel();
+        let tray = match TrayController::new(
+            tray_update_sender,
+            ctx.clone(),
+            engine.clone(),
+            exit_requested.clone(),
+        ) {
             Ok(tray) => Some(tray),
             Err(error) => {
                 status = format!("{status} — Icône de zone de notification indisponible : {error}");
@@ -168,8 +177,9 @@ impl App {
             thumbnail_requests,
             thumbnail_results,
             tray,
-            tray_commands,
-            exit_requested: false,
+            tray_updates,
+            exit_requested,
+            window_hidden: false,
         }
     }
 
@@ -265,7 +275,11 @@ impl App {
         self.config.mpv = Some(path);
         self.mpv_error = None;
         if let Some(selected) = self.config.selected.clone().filter(|path| path.exists()) {
-            match self.engine.apply(&selected, &self.config.mpv_path()) {
+            let mpv_path = self.config.mpv_path();
+            match self
+                .lock_engine()
+                .and_then(|mut engine| engine.apply(&selected, &mpv_path))
+            {
                 Ok(()) => self.save_config("Fond appliqué".to_string()),
                 Err(err) => self.status = err,
             }
@@ -278,7 +292,11 @@ impl App {
         let Some(path) = self.config.library.get(index).cloned() else {
             return;
         };
-        match self.engine.apply(&path, &self.config.mpv_path()) {
+        let mpv_path = self.config.mpv_path();
+        match self
+            .lock_engine()
+            .and_then(|mut engine| engine.apply(&path, &mpv_path))
+        {
             Ok(()) => {
                 self.config.selected = Some(path);
                 self.save_config("Fond appliqué".to_string());
@@ -309,7 +327,7 @@ impl App {
     }
 
     fn stop(&mut self) {
-        self.status = match self.engine.stop_all() {
+        self.status = match self.lock_engine().and_then(|mut engine| engine.stop_all()) {
             Ok(()) => "Lecture arrêtée".to_string(),
             Err(err) => err,
         };
@@ -357,7 +375,14 @@ fn apply_theme(ctx: &egui::Context) {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.poll_tray_commands(ctx);
+        self.poll_tray_updates(ctx);
+        if self.exit_requested.load(Ordering::Acquire) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        if self.window_hidden && !self.exit_requested.load(Ordering::Acquire) {
+            ctx.request_repaint_after(Duration::from_millis(250));
+            return;
+        }
         self.poll_thumbnails(ctx);
         let dropped: Vec<PathBuf> = ctx.input(|i| {
             i.raw
@@ -370,14 +395,13 @@ impl eframe::App for App {
             self.add_paths(dropped);
         }
 
-        let running = match self.engine.is_running() {
-            Ok(running) => running,
+        let (running, paused) = match self.engine_state() {
+            Ok(state) => state,
             Err(err) => {
                 self.status = err;
-                true
+                (true, false)
             }
         };
-        let paused = self.engine.is_paused();
         let mut want_toggle = false;
         let mut action: Option<Action> = None;
         let mut want_add = false;
@@ -591,14 +615,14 @@ fn show_thumbnail(ui: &mut egui::Ui, state: Option<&ThumbnailState>) {
 pub fn run() {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("LivePaper")
+            .with_title(crate::workerw::APP_WINDOW_TITLE)
             .with_inner_size([780.0, 540.0])
             .with_min_inner_size([580.0, 380.0]),
         ..Default::default()
     };
 
     let result = eframe::run_native(
-        "LivePaper",
+        crate::workerw::APP_WINDOW_TITLE,
         options,
         Box::new(|cc| {
             apply_theme(&cc.egui_ctx);
