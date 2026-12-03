@@ -12,9 +12,9 @@ Le sélecteur **Écran cible** permet de choisir un écran précis ou d'étendre
 
 La **Rotation automatique** fait défiler la bibliothèque dans l'ordre choisi, à un intervalle réglable de 1 à 1 440 minutes pendant la lecture ; elle reste active lorsque la fenêtre est masquée dans la zone de notification.
 
-Le panneau **Réglages mpv** permet d'activer l'audio et son volume, de choisir le cadrage (automatique, remplir, ajuster ou étirer), de limiter la cadence de sortie entre 10 et 120 FPS, de sélectionner `mpv.exe` et d'activer ou désactiver le décodage matériel. Les réglages par défaut conservent le comportement actuel : audio désactivé, images recadrées pour remplir l'écran, vidéos ajustées, limite FPS désactivée et décodage matériel automatique. La limite FPS filtre les images affichées, mais ne garantit pas une réduction équivalente du travail de décodage.
+Le panneau **Réglages mpv** permet aussi de définir séparément le comportement du fond face à une application en plein écran ou maximisée : **Continuer**, **Arrêter** ou **Mettre en pause**. Les options **Arrêter** réappliquent le fond sélectionné lorsque l'application quitte cet état. Les réglages mpv permettent d'activer l'audio et son volume, de choisir le cadrage (automatique, remplir, ajuster ou étirer), de limiter la cadence de sortie entre 10 et 120 FPS, de sélectionner `mpv.exe` et d'activer ou désactiver le décodage matériel. Par défaut, les deux comportements de fenêtre sont sur **Continuer** ; le reste conserve ses valeurs actuelles : audio désactivé, images recadrées pour remplir l'écran, vidéos ajustées, limite FPS désactivée et décodage matériel automatique. La limite FPS filtre les images affichées, mais ne garantit pas une réduction équivalente du travail de décodage.
 
-L'option **Pause/arrêt intelligent** arrête mpv pendant qu'une autre application est en vrai plein écran, puis réapplique le fond sélectionné quand elle en sort. Une fenêtre simplement maximisée met seulement la lecture en pause, puis la reprend lorsqu'elle est restaurée. Une pause manuelle déjà active est respectée.
+Une pause automatique reprend la lecture à la sortie de l'état configuré, sans annuler une pause manuelle déjà active.
 
 La bibliothèque permet de rechercher par nom ou chemin, de filtrer par type et de trier par nom ou date d'ajout. **Ajouter → Dossier surveillé…** importe récursivement les médias pris en charge ; les nouveaux fichiers sont détectés en arrière-plan au plus tard au prochain scan (toutes les 30 secondes). La liste des dossiers surveillés se gère depuis le bouton **Dossiers**.
 
@@ -38,6 +38,9 @@ cargo build --release
 Le binaire est dans `target/release/livepaper.exe`.
 
 ## CLI
+
+>Le CLI ne consome pas de ram car pas de PID il execute seulement une commande.
+Uniquement Mpv sera utilisé.
 
 ```bash
 livepaper.exe --add "C:\Wallpapers"

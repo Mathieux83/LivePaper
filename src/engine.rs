@@ -144,21 +144,17 @@ impl Engine {
         Ok(())
     }
 
-    pub fn update_smart_pause(
-        &mut self,
-        fullscreen_foreground: bool,
-    ) -> Result<Option<bool>, String> {
+    pub fn update_smart_pause(&mut self, should_pause: bool) -> Result<Option<bool>, String> {
         if !self.is_running()? {
             self.smart_pause_owned = false;
             return Ok(None);
         }
-        if !fullscreen_foreground && !self.smart_pause_owned {
+        if !should_pause && !self.smart_pause_owned {
             return Ok(None);
         }
 
         let paused = self.read_pause_state()?;
-        let Some(next_paused) =
-            smart_pause_decision(fullscreen_foreground, paused, self.smart_pause_owned)
+        let Some(next_paused) = smart_pause_decision(should_pause, paused, self.smart_pause_owned)
         else {
             return Ok(None);
         };
@@ -284,13 +280,13 @@ impl Engine {
 }
 
 fn smart_pause_decision(
-    fullscreen_foreground: bool,
+    should_pause: bool,
     currently_paused: bool,
     smart_pause_owned: bool,
 ) -> Option<bool> {
-    if fullscreen_foreground && !currently_paused && !smart_pause_owned {
+    if should_pause && !currently_paused && !smart_pause_owned {
         Some(true)
-    } else if !fullscreen_foreground && smart_pause_owned {
+    } else if !should_pause && smart_pause_owned {
         Some(false)
     } else {
         None

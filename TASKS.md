@@ -8,10 +8,10 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 
 ## État actuel
 
-- **Dernière mise à jour** : 2026-12-03 (P2-07 ajusté)
-- **Compile** : `fmt`, `clippy -D warnings`, `build` et 38 tests passent
-- **Testé sous Windows** : filtre FPS testé avec mpv ; distinction géométrique maximisé/plein écran testée, réaction réelle de mpv non vérifiée visuellement
-- **Fonctionnel** : GUI, CLI, bibliothèque avec recherche/filtres/tri et dossiers surveillés, miniatures asynchrones et cache local, drag & drop, pause / reprise via IPC mpv, pause sur fenêtre maximisée et arrêt temporaire en plein écran, tray, démarrage Windows, cible d'écran, rotation automatique et réglages mpv
+- **Dernière mise à jour** : 2026-12-03 (P2-12 terminé)
+- **Compile** : `fmt`, `clippy -D warnings`, `build` et 39 tests passent
+- **Testé sous Windows** : filtre FPS testé avec mpv ; distinction géométrique maximisé/plein écran et migration des réglages testées, comportement UI/mpv non vérifié visuellement
+- **Fonctionnel** : GUI, CLI, bibliothèque avec recherche/filtres/tri et dossiers surveillés, miniatures asynchrones et cache local, drag & drop, pause / reprise via IPC mpv, comportements configurables pour fenêtres maximisées et plein écran, tray, démarrage Windows, cible d'écran, rotation automatique et réglages mpv
 - **Régression connue** : aucune pour P0-01
 - **Bug CLI** : P0-05 corrigé (binaire console natif, sortie CLI flushée)
 
@@ -58,11 +58,12 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 - [x] **P2-04 — Multi-écrans** : choix d'un écran ou de tous, géométrie virtuelle testée ; multi-écran réel non vérifié (un seul écran disponible).
 - [x] **P2-05 — Rotation automatique** : défilement séquentiel réglable de 1 à 1 440 minutes, suspendu en pause et actif fenêtre masquée ; logique testée, cycle GUI/mpv non vérifié visuellement.
 - [x] **P2-06 — Panneau de réglages** : audio / volume, mode d'ajustement, limite FPS 10–120, chemin de mpv et décodage matériel ; 32 tests, contrôles Rust et filtre testé avec mpv, UI non vérifiée visuellement.
-- [x] **P2-07 — Pause intelligente** : arrêt temporaire de mpv en vrai plein écran puis réapplication du fond à la sortie ; simple pause si une fenêtre est maximisée ; 38 tests et contrôles Rust passent, réaction réelle de mpv non vérifiée visuellement.
+- [x] **P2-07 — Pause intelligente** : détection séparée des fenêtres maximisées et du vrai plein écran ; comportements ajustables dans les réglages (P2-12).
 - [x] **P2-08 — Recherche, filtre et tri** par nom/chemin et type de média ; scan récursif des dossiers surveillés en arrière-plan toutes les 30 secondes ; 37 tests et contrôles Rust passent, UI non vérifiée visuellement.
 - [x] **P2-09 — Ajout de dossiers depuis l'UI** : import récursif non bloquant et gestion de la liste des dossiers surveillés ; 37 tests et contrôles Rust passent, UI non vérifiée visuellement.
 - [x] **P2-10 — Confirmation / annulation** : retrait de la bibliothèque après confirmation ; fichier source conservé ; 37 tests et contrôles Rust passent, UI non vérifiée visuellement.
 - [x] **P2-11 — Raccourcis clavier** : ajout de médias, pause/reprise, aléatoire, arrêt, application de la sélection et focus recherche ; désactivés pendant la saisie de texte ; 37 tests et contrôles Rust passent, UI non vérifiée visuellement.
+- [x] **P2-12 — Comportement des fenêtres** : réglage indépendant pour le plein écran et la maximisation (continuer, arrêter ou mettre en pause) ; rétrocompatibilité de l'ancien réglage, `fmt`, clippy, build et 39 tests passent, UI/mpv non vérifiés visuellement.
 
 ## P3 — Finition
 
@@ -84,6 +85,7 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 
 ## Journal (le plus récent en premier)
 
+- **2026-12-03** — P2-12 terminé : réglage indépendant du comportement pour les applications en plein écran et maximisées, avec Continuer / Arrêter / Mettre en pause ; ancien réglage conservé à la lecture, `fmt`, clippy, build et 39 tests passent, UI/mpv non vérifiés visuellement.
 - **2026-12-03** — P2-07 ajusté : détection séparée des fenêtres maximisées et du vrai plein écran ; pause sur maximisation, arrêt puis réapplication à la sortie du plein écran ; `fmt`, clippy, build et 38 tests passent, réaction mpv réelle non vérifiée visuellement.
 - **2026-12-03** — P2-11 terminé : raccourcis Ctrl+O, Ctrl+Maj+O, Ctrl+Espace, Ctrl+R, Ctrl+S, Ctrl+Entrée et Ctrl+F ; les actions ne capturent pas la saisie texte ; `fmt`, clippy, build et 37 tests passent, UI non vérifiée visuellement.
 - **2026-12-03** — P2-10 terminé : dialogue de confirmation/annulation avant le retrait d'un fond, sans suppression du fichier source ; `fmt`, clippy, build et 37 tests passent, UI non vérifiée visuellement.

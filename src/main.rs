@@ -20,7 +20,7 @@ use std::process::ExitCode;
 #[command(
     name = "livepaper",
     version,
-    about = "Fond d'ecran video/image local via mpv"
+    about = "Fond d’écran video/image local via mpv"
 )]
 struct Args {
     #[arg(long, num_args = 1..)]
@@ -144,7 +144,7 @@ fn run_cli(args: Args) -> i32 {
 
     if args.stop {
         match Engine::stop_running() {
-            Ok(()) => println!("Arrete."),
+            Ok(()) => println!("Arrêté."),
             Err(err) => {
                 eprintln!("Erreur : {err}");
                 return 1;

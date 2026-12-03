@@ -25,6 +25,25 @@ impl FitMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowBehavior {
+    #[default]
+    Continue,
+    Stop,
+    Pause,
+}
+
+impl WindowBehavior {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Continue => "Continuer",
+            Self::Stop => "Arrêter",
+            Self::Pause => "Mettre en pause",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MpvSettings {
@@ -71,12 +90,35 @@ pub struct Config {
     pub mpv: Option<PathBuf>,
     pub display: Option<String>,
     pub rotation_interval_minutes: Option<u32>,
+    #[serde(default)]
     pub pause_on_fullscreen: bool,
+    #[serde(default)]
+    pub fullscreen_behavior: Option<WindowBehavior>,
+    #[serde(default)]
+    pub maximized_behavior: Option<WindowBehavior>,
     pub watched_folders: Vec<PathBuf>,
     pub mpv_settings: MpvSettings,
 }
 
 impl Config {
+    pub fn fullscreen_behavior(&self) -> WindowBehavior {
+        self.fullscreen_behavior
+            .unwrap_or(if self.pause_on_fullscreen {
+                WindowBehavior::Stop
+            } else {
+                WindowBehavior::Continue
+            })
+    }
+
+    pub fn maximized_behavior(&self) -> WindowBehavior {
+        self.maximized_behavior
+            .unwrap_or(if self.pause_on_fullscreen {
+                WindowBehavior::Pause
+            } else {
+                WindowBehavior::Continue
+            })
+    }
+
     pub fn path() -> PathBuf {
         app_data_dir().join("LivePaper").join("config.json")
     }
@@ -184,8 +226,8 @@ pub fn exe_dir() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::{
-        Config, FitMode, MAX_FPS_LIMIT, MIN_FPS_LIMIT, MpvSettings, backup_path, exe_dir,
-        load_config_file, migrate_file, save_config_file,
+        Config, FitMode, MAX_FPS_LIMIT, MIN_FPS_LIMIT, MpvSettings, WindowBehavior, backup_path,
+        exe_dir, load_config_file, migrate_file, save_config_file,
     };
     use std::fs;
     use std::path::PathBuf;
@@ -205,6 +247,23 @@ mod tests {
         assert!(!config.pause_on_fullscreen);
         assert!(config.watched_folders.is_empty());
         assert_eq!(config.mpv_settings, MpvSettings::default());
+        assert_eq!(config.fullscreen_behavior(), WindowBehavior::Continue);
+        assert_eq!(config.maximized_behavior(), WindowBehavior::Continue);
+    }
+
+    #[test]
+    fn legacy_fullscreen_setting_and_new_window_behaviors_are_preserved() {
+        let legacy: Config = serde_json::from_str(r#"{"pause_on_fullscreen":true}"#)
+            .expect("deserialize legacy fullscreen setting");
+        assert_eq!(legacy.fullscreen_behavior(), WindowBehavior::Stop);
+        assert_eq!(legacy.maximized_behavior(), WindowBehavior::Pause);
+
+        let configured: Config = serde_json::from_str(
+            r#"{"pause_on_fullscreen":true,"fullscreen_behavior":"continue","maximized_behavior":"stop"}"#,
+        )
+        .expect("deserialize window behaviors");
+        assert_eq!(configured.fullscreen_behavior(), WindowBehavior::Continue);
+        assert_eq!(configured.maximized_behavior(), WindowBehavior::Stop);
     }
 
     #[test]
@@ -216,6 +275,8 @@ mod tests {
         assert!(defaults.display.is_none());
         assert!(defaults.rotation_interval_minutes.is_none());
         assert!(!defaults.pause_on_fullscreen);
+        assert_eq!(defaults.fullscreen_behavior(), WindowBehavior::Continue);
+        assert_eq!(defaults.maximized_behavior(), WindowBehavior::Continue);
         assert!(defaults.watched_folders.is_empty());
         assert_eq!(defaults.mpv_settings, MpvSettings::default());
 
@@ -226,6 +287,8 @@ mod tests {
             display: Some(r"\\.\DISPLAY2".to_string()),
             rotation_interval_minutes: Some(10),
             pause_on_fullscreen: true,
+            fullscreen_behavior: Some(WindowBehavior::Pause),
+            maximized_behavior: Some(WindowBehavior::Stop),
             watched_folders: vec![PathBuf::from(r"C:\Wallpapers")],
             mpv_settings: MpvSettings {
                 audio_enabled: true,
@@ -247,6 +310,8 @@ mod tests {
             config.rotation_interval_minutes
         );
         assert_eq!(deserialized.pause_on_fullscreen, config.pause_on_fullscreen);
+        assert_eq!(deserialized.fullscreen_behavior, config.fullscreen_behavior);
+        assert_eq!(deserialized.maximized_behavior, config.maximized_behavior);
         assert_eq!(deserialized.watched_folders, config.watched_folders);
         assert_eq!(deserialized.mpv_settings, config.mpv_settings);
     }

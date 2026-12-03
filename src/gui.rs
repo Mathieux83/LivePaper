@@ -1,4 +1,4 @@
-use crate::config::{Config, FitMode, MAX_FPS_LIMIT, MIN_FPS_LIMIT, MpvSettings};
+use crate::config::{Config, FitMode, MAX_FPS_LIMIT, MIN_FPS_LIMIT, MpvSettings, WindowBehavior};
 use crate::engine::Engine;
 use crate::library::{self, FolderScanResult, LibrarySort, MediaFilter};
 use crate::media::{self, EXTENSIONS};
@@ -52,7 +52,7 @@ struct App {
     displays: Vec<crate::workerw::DisplayInfo>,
     next_rotation_at: Option<Instant>,
     next_smart_pause_check: Instant,
-    fullscreen_stop_active: bool,
+    behavior_stop_active: bool,
     search_query: String,
     media_filter: MediaFilter,
     library_sort: LibrarySort,
@@ -131,11 +131,15 @@ impl App {
         }
         self.next_smart_pause_check = now + SMART_PAUSE_POLL_INTERVAL;
 
-        let foreground_state = if self.config.pause_on_fullscreen {
+        let fullscreen_behavior = self.config.fullscreen_behavior();
+        let maximized_behavior = self.config.maximized_behavior();
+        let foreground_state = if fullscreen_behavior != WindowBehavior::Continue
+            || maximized_behavior != WindowBehavior::Continue
+        {
             match crate::workerw::foreground_window_state() {
                 Ok(state) => state,
                 Err(error) => {
-                    self.status = format!("Pause intelligente indisponible : {error}");
+                    self.status = format!("Détection des fenêtres indisponible : {error}");
                     ctx.request_repaint_after(SMART_PAUSE_POLL_INTERVAL);
                     return;
                 }
@@ -144,26 +148,43 @@ impl App {
             crate::workerw::ForegroundWindowState::Normal
         };
 
-        if foreground_state == crate::workerw::ForegroundWindowState::Fullscreen {
-            match self
-                .lock_engine()
-                .and_then(|mut engine| engine.is_running())
-            {
-                Ok(true) => match self.lock_engine().and_then(|mut engine| engine.stop_all()) {
-                    Ok(()) => {
-                        self.fullscreen_stop_active = true;
-                        self.status = "Lecture arrêtée pendant le plein écran".to_string();
-                    }
-                    Err(error) => {
-                        self.status = format!("Arrêt automatique de mpv impossible : {error}");
-                    }
-                },
+        let behavior = match foreground_state {
+            crate::workerw::ForegroundWindowState::Fullscreen => fullscreen_behavior,
+            crate::workerw::ForegroundWindowState::Maximized => maximized_behavior,
+            crate::workerw::ForegroundWindowState::Normal => WindowBehavior::Continue,
+        };
+
+        if behavior == WindowBehavior::Stop {
+            match self.lock_engine().and_then(|mut engine| {
+                if engine.is_running()? {
+                    engine.stop_all()?;
+                    Ok(true)
+                } else {
+                    Ok(false)
+                }
+            }) {
+                Ok(true) => {
+                    self.behavior_stop_active = true;
+                    self.status = match foreground_state {
+                        crate::workerw::ForegroundWindowState::Fullscreen => {
+                            "Lecture arrêtée pendant le plein écran".to_string()
+                        }
+                        crate::workerw::ForegroundWindowState::Maximized => {
+                            "Lecture arrêtée pendant la maximisation".to_string()
+                        }
+                        crate::workerw::ForegroundWindowState::Normal => {
+                            "Lecture arrêtée selon le comportement configuré".to_string()
+                        }
+                    };
+                }
                 Ok(false) => {}
-                Err(error) => self.status = error,
+                Err(error) => {
+                    self.status = format!("Arrêt automatique de mpv impossible : {error}");
+                }
             }
         } else {
-            if self.fullscreen_stop_active {
-                self.fullscreen_stop_active = false;
+            if self.behavior_stop_active {
+                self.behavior_stop_active = false;
                 if let Some(path) = self
                     .config
                     .selected
@@ -172,18 +193,18 @@ impl App {
                 {
                     self.apply(path);
                 } else {
-                    self.status =
-                        "Aucun fond sélectionné à réappliquer après le plein écran".to_string();
+                    self.status = "Aucun fond sélectionné à réappliquer après l'arrêt automatique"
+                        .to_string();
                 }
             }
 
-            let maximized = foreground_state == crate::workerw::ForegroundWindowState::Maximized;
+            let should_pause = behavior == WindowBehavior::Pause;
             match self
                 .lock_engine()
-                .and_then(|mut engine| engine.update_smart_pause(maximized))
+                .and_then(|mut engine| engine.update_smart_pause(should_pause))
             {
                 Ok(Some(true)) => {
-                    self.status = "Pause automatique : fenêtre maximisée".to_string();
+                    self.status = "Pause automatique : comportement des fenêtres".to_string();
                 }
                 Ok(Some(false)) => self.status = "Reprise automatique".to_string(),
                 Ok(None) => {}
@@ -347,7 +368,7 @@ impl App {
             displays,
             next_rotation_at,
             next_smart_pause_check: Instant::now(),
-            fullscreen_stop_active: false,
+            behavior_stop_active: false,
             search_query: String::new(),
             media_filter: MediaFilter::All,
             library_sort: LibrarySort::NameAscending,
@@ -648,6 +669,24 @@ fn badge(ui: &mut egui::Ui, text: &str, color: Color32) {
         });
 }
 
+fn window_behavior_selector(ui: &mut egui::Ui, label: &str, behavior: &mut WindowBehavior) -> bool {
+    let mut changed = false;
+    egui::ComboBox::from_label(label)
+        .selected_text(behavior.label())
+        .show_ui(ui, |ui| {
+            for option in [
+                WindowBehavior::Continue,
+                WindowBehavior::Stop,
+                WindowBehavior::Pause,
+            ] {
+                changed |= ui
+                    .selectable_value(behavior, option, option.label())
+                    .changed();
+            }
+        });
+    changed
+}
+
 fn apply_theme(ctx: &egui::Context) {
     let mut visuals = egui::Visuals::dark();
     visuals.panel_fill = BG;
@@ -755,8 +794,9 @@ impl eframe::App for App {
             .unwrap_or(DEFAULT_ROTATION_INTERVAL_MINUTES)
             .clamp(1, MAX_ROTATION_INTERVAL_MINUTES);
         let mut rotation_changed = false;
-        let mut pause_on_fullscreen = self.config.pause_on_fullscreen;
-        let mut pause_on_fullscreen_changed = false;
+        let mut fullscreen_behavior = self.config.fullscreen_behavior();
+        let mut maximized_behavior = self.config.maximized_behavior();
+        let mut window_behaviors_changed = false;
         let mut start_with_windows = self.start_with_windows;
         let mut autostart_changed = false;
         let mut settings_open = self.settings_open;
@@ -842,12 +882,6 @@ impl eframe::App for App {
                             .changed();
                     }
                 });
-                pause_on_fullscreen_changed |= ui
-                    .checkbox(&mut pause_on_fullscreen, "Pause/arrêt intelligent")
-                    .on_hover_text(
-                        "Arrête mpv en plein écran ; met en pause si une fenêtre est maximisée.",
-                    )
-                    .changed();
                 ui.horizontal(|ui| {
                     let search_response = ui.add(
                         egui::TextEdit::singleline(&mut search_query)
@@ -1119,6 +1153,18 @@ impl eframe::App for App {
                 .open(&mut settings_open)
                 .resizable(false)
                 .show(ctx, |ui| {
+                    ui.heading("Comportement des fenêtres");
+                    window_behaviors_changed |= window_behavior_selector(
+                        ui,
+                        "Application en plein écran",
+                        &mut fullscreen_behavior,
+                    );
+                    window_behaviors_changed |= window_behavior_selector(
+                        ui,
+                        "Application maximisée",
+                        &mut maximized_behavior,
+                    );
+                    ui.separator();
                     ui.checkbox(&mut settings_draft.audio_enabled, "Lire l'audio");
                     let mut volume = settings_draft.volume.min(100);
                     ui.add_enabled_ui(settings_draft.audio_enabled, |ui| {
@@ -1246,13 +1292,11 @@ impl eframe::App for App {
                 Err(error) => self.status = error,
             }
         }
-        if pause_on_fullscreen_changed {
-            self.config.pause_on_fullscreen = pause_on_fullscreen;
-            self.save_config(if pause_on_fullscreen {
-                "Pause intelligente activée".to_string()
-            } else {
-                "Pause intelligente désactivée".to_string()
-            });
+        if window_behaviors_changed {
+            self.config.fullscreen_behavior = Some(fullscreen_behavior);
+            self.config.maximized_behavior = Some(maximized_behavior);
+            self.config.pause_on_fullscreen = false;
+            self.save_config("Comportements des fenêtres enregistrés".to_string());
         }
 
         for path in visible_paths_without_thumbnails {
