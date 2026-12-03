@@ -273,7 +273,14 @@ fn apply_path(
     let result = engine
         .lock()
         .map_err(|_| "Contrôle du moteur mpv indisponible".to_string())
-        .and_then(|mut engine| engine.apply(&path, &mpv_path, config.display.as_deref()));
+        .and_then(|mut engine| {
+            engine.apply(
+                &path,
+                &mpv_path,
+                config.display.as_deref(),
+                &config.mpv_settings,
+            )
+        });
     if let Err(err) = result {
         send_update(updates, TrayUpdate::Status(err));
         return;
@@ -365,9 +372,7 @@ mod tests {
         let config = Config {
             library: vec![PathBuf::from("first.mp4"), PathBuf::from("second.mp4")],
             selected: Some(PathBuf::from("missing.mp4")),
-            mpv: None,
-            display: None,
-            rotation_interval_minutes: None,
+            ..Config::default()
         };
 
         assert_eq!(selected_path(&config), Some(PathBuf::from("first.mp4")));

@@ -145,7 +145,7 @@ fn run_cli(args: Args) -> i32 {
     if let Some(path) = target {
         let mpv = cfg.mpv_path();
         let mut engine = Engine::default();
-        if let Err(err) = engine.apply(&path, &mpv, cfg.display.as_deref()) {
+        if let Err(err) = engine.apply(&path, &mpv, cfg.display.as_deref(), &cfg.mpv_settings) {
             eprintln!("Erreur : {err}");
             return 1;
         }

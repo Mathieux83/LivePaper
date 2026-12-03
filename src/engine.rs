@@ -1,3 +1,4 @@
+use crate::config::{FitMode, MpvSettings};
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::os::windows::process::CommandExt;
@@ -61,17 +62,24 @@ impl Engine {
         media: &Path,
         mpv: &Path,
         selected_display: Option<&str>,
+        settings: &MpvSettings,
     ) -> Result<(), String> {
         if !media.exists() {
             return Err(format!("Fichier introuvable : {}", media.display()));
         }
         Self::validate_mpv(mpv)?;
+        settings.validate()?;
         let target = crate::workerw::find_target()
             .ok_or_else(|| "Impossible de trouver le bureau (Progman)".to_string())?;
         crate::workerw::validate_display(selected_display)?;
         self.stop_all()?;
 
-        let args = mpv_args(media, target.parent as usize, &pipe_path(&self.pipe_id));
+        let args = mpv_args(
+            media,
+            target.parent as usize,
+            &pipe_path(&self.pipe_id),
+            settings,
+        );
         let spawn_mpv = |flags| {
             let mut command = Command::new(mpv);
             command
@@ -226,29 +234,50 @@ impl Engine {
     }
 }
 
-fn mpv_args(media: &Path, target: usize, pipe: &str) -> Vec<String> {
+fn mpv_args(media: &Path, target: usize, pipe: &str, settings: &MpvSettings) -> Vec<String> {
     let mut args = vec![
         format!("--wid={target}"),
         format!("--input-ipc-server={pipe}"),
     ];
-    if is_still_image(media) {
-        args.push("--panscan=1".to_string());
+    match settings.fit_mode {
+        FitMode::Automatic if is_still_image(media) => {
+            args.push("--panscan=1".to_string());
+        }
+        FitMode::Fill => {
+            args.push("--panscan=1".to_string());
+        }
+        FitMode::Fit => args.push("--panscan=0".to_string()),
+        FitMode::Stretch => args.push("--keepaspect=no".to_string()),
+        FitMode::Automatic => {}
     }
     args.extend(
         [
             "--no-config",
-            "--no-audio",
             "--no-osc",
             "--no-osd-bar",
             "--no-input-default-bindings",
             "--loop-playlist=inf",
             "--image-display-duration=inf",
-            "--hwdec=auto-safe",
             "--vo=gpu-next",
             "--really-quiet",
         ]
         .map(str::to_string),
     );
+    if settings.audio_enabled {
+        args.push(format!("--volume={}", settings.volume));
+    } else {
+        args.push("--no-audio".to_string());
+    }
+    args.push(if settings.hwdec_enabled {
+        "--hwdec=auto-safe".to_string()
+    } else {
+        "--hwdec=no".to_string()
+    });
+    if let Some(fps) = settings.max_fps
+        && !is_still_image(media)
+    {
+        args.push(format!("--vf=lavfi=[fps=fps={fps}]"));
+    }
     args
 }
 
@@ -450,21 +479,84 @@ impl Drop for Engine {
 #[cfg(test)]
 mod tests {
     use super::{Engine, mpv_args, parse_persisted_process, pipe_path};
+    use crate::config::{FitMode, MpvSettings};
     use std::fs;
     use std::path::Path;
 
     #[test]
     fn still_images_fill_the_target_without_stretching() {
-        let args = mpv_args(Path::new("fond.JPG"), 123, &pipe_path("test"));
+        let args = mpv_args(
+            Path::new("fond.JPG"),
+            123,
+            &pipe_path("test"),
+            &MpvSettings::default(),
+        );
 
         assert!(args.contains(&"--panscan=1".to_string()));
+        assert!(args.contains(&"--no-audio".to_string()));
+        assert!(args.contains(&"--hwdec=auto-safe".to_string()));
     }
 
     #[test]
     fn videos_keep_their_existing_framing() {
-        let args = mpv_args(Path::new("fond.mp4"), 123, &pipe_path("test"));
+        let args = mpv_args(
+            Path::new("fond.mp4"),
+            123,
+            &pipe_path("test"),
+            &MpvSettings::default(),
+        );
 
         assert!(!args.iter().any(|arg| arg.starts_with("--panscan=")));
+    }
+
+    #[test]
+    fn mpv_args_apply_audio_fit_fps_and_hwdec_settings() {
+        let settings = MpvSettings {
+            audio_enabled: true,
+            volume: 45,
+            fit_mode: FitMode::Stretch,
+            max_fps: Some(30),
+            hwdec_enabled: false,
+        };
+        let args = mpv_args(Path::new("fond.mp4"), 123, &pipe_path("test"), &settings);
+
+        assert!(args.contains(&"--volume=45".to_string()));
+        assert!(args.contains(&"--keepaspect=no".to_string()));
+        assert!(args.contains(&"--vf=lavfi=[fps=fps=30]".to_string()));
+        assert!(args.contains(&"--hwdec=no".to_string()));
+        assert!(!args.contains(&"--no-audio".to_string()));
+    }
+
+    #[test]
+    fn mpv_args_fill_or_fit_without_changing_aspect_ratio() {
+        let fill = MpvSettings {
+            fit_mode: FitMode::Fill,
+            ..MpvSettings::default()
+        };
+        let fit = MpvSettings {
+            fit_mode: FitMode::Fit,
+            ..MpvSettings::default()
+        };
+
+        assert!(
+            mpv_args(Path::new("fond.mp4"), 123, &pipe_path("test"), &fill)
+                .contains(&"--panscan=1".to_string())
+        );
+        assert!(
+            mpv_args(Path::new("fond.mp4"), 123, &pipe_path("test"), &fit)
+                .contains(&"--panscan=0".to_string())
+        );
+    }
+
+    #[test]
+    fn mpv_args_skip_fps_filter_for_still_images() {
+        let settings = MpvSettings {
+            max_fps: Some(30),
+            ..MpvSettings::default()
+        };
+        let args = mpv_args(Path::new("fond.png"), 123, &pipe_path("test"), &settings);
+
+        assert!(!args.iter().any(|arg| arg.starts_with("--vf=")));
     }
 
     #[test]

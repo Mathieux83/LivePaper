@@ -12,6 +12,8 @@ Le sélecteur **Écran cible** permet de choisir un écran précis ou d'étendre
 
 La **Rotation automatique** fait défiler la bibliothèque dans l'ordre choisi, à un intervalle réglable de 1 à 1 440 minutes pendant la lecture ; elle reste active lorsque la fenêtre est masquée dans la zone de notification.
 
+Le panneau **Réglages mpv** permet d'activer l'audio et son volume, de choisir le cadrage (automatique, remplir, ajuster ou étirer), de limiter la cadence de sortie entre 10 et 120 FPS, de sélectionner `mpv.exe` et d'activer ou désactiver le décodage matériel. Les réglages par défaut conservent le comportement actuel : audio désactivé, images recadrées pour remplir l'écran, vidéos ajustées, limite FPS désactivée et décodage matériel automatique. La limite FPS filtre les images affichées, mais ne garantit pas une réduction équivalente du travail de décodage.
+
 ## Prerequis
 
 - Rust 1.95 ou plus récent

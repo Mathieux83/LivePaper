@@ -1,4 +1,4 @@
-use crate::config::Config;
+use crate::config::{Config, FitMode, MAX_FPS_LIMIT, MIN_FPS_LIMIT, MpvSettings};
 use crate::engine::Engine;
 use crate::media::{self, EXTENSIONS};
 use crate::thumbnail::{self, ThumbnailRequest, ThumbnailResult};
@@ -38,6 +38,7 @@ enum ThumbnailState {
 
 struct App {
     config: Config,
+    settings_draft: MpvSettings,
     engine: Arc<Mutex<Engine>>,
     status: String,
     mpv_error: Option<String>,
@@ -47,6 +48,7 @@ struct App {
     displays: Vec<crate::workerw::DisplayInfo>,
     next_rotation_at: Option<Instant>,
     start_with_windows: bool,
+    settings_open: bool,
     tray: Option<TrayController>,
     tray_updates: Receiver<TrayUpdate>,
     exit_requested: Arc<AtomicBool>,
@@ -196,6 +198,7 @@ impl App {
             }
         };
         let mpv_error = Engine::validate_mpv(&config.mpv_path()).err();
+        let settings_draft = config.mpv_settings.clone();
         if let Some(err) = &mpv_error
             && status == "Prêt"
         {
@@ -205,7 +208,12 @@ impl App {
         if mpv_error.is_none()
             && let Some(last) = config.selected.clone()
             && last.exists()
-            && let Err(err) = engine.apply(&last, &config.mpv_path(), config.display.as_deref())
+            && let Err(err) = engine.apply(
+                &last,
+                &config.mpv_path(),
+                config.display.as_deref(),
+                &config.mpv_settings,
+            )
         {
             status = err;
         }
@@ -234,6 +242,7 @@ impl App {
         };
         Self {
             config,
+            settings_draft,
             engine,
             status,
             mpv_error,
@@ -243,6 +252,7 @@ impl App {
             displays,
             next_rotation_at,
             start_with_windows,
+            settings_open: false,
             tray,
             tray_updates,
             exit_requested,
@@ -343,8 +353,14 @@ impl App {
         self.mpv_error = None;
         if let Some(selected) = self.config.selected.clone().filter(|path| path.exists()) {
             let mpv_path = self.config.mpv_path();
+            let settings = self.config.mpv_settings.clone();
             match self.lock_engine().and_then(|mut engine| {
-                engine.apply(&selected, &mpv_path, self.config.display.as_deref())
+                engine.apply(
+                    &selected,
+                    &mpv_path,
+                    self.config.display.as_deref(),
+                    &settings,
+                )
             }) {
                 Ok(()) => {
                     self.save_config("Fond appliqué".to_string());
@@ -364,10 +380,10 @@ impl App {
             return;
         };
         let mpv_path = self.config.mpv_path();
-        match self
-            .lock_engine()
-            .and_then(|mut engine| engine.apply(&path, &mpv_path, self.config.display.as_deref()))
-        {
+        let settings = self.config.mpv_settings.clone();
+        match self.lock_engine().and_then(|mut engine| {
+            engine.apply(&path, &mpv_path, self.config.display.as_deref(), &settings)
+        }) {
             Ok(()) => {
                 self.config.selected = Some(path);
                 self.save_config("Fond appliqué".to_string());
@@ -529,6 +545,9 @@ impl eframe::App for App {
         let mut rotation_changed = false;
         let mut start_with_windows = self.start_with_windows;
         let mut autostart_changed = false;
+        let mut settings_open = self.settings_open;
+        let mut settings_draft = self.settings_draft.clone();
+        let mut apply_mpv_settings = false;
         let mut visible_paths_without_thumbnails = Vec::new();
         let mut queued_thumbnail_paths = HashSet::new();
 
@@ -547,6 +566,9 @@ impl eframe::App for App {
                         );
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.button("Réglages mpv").clicked() {
+                            settings_open = true;
+                        }
                         autostart_changed = ui
                             .checkbox(&mut start_with_windows, "Lancer avec Windows")
                             .changed();
@@ -738,6 +760,84 @@ impl eframe::App for App {
                 });
             });
 
+        if settings_open {
+            egui::Window::new("Réglages mpv")
+                .open(&mut settings_open)
+                .resizable(false)
+                .show(ctx, |ui| {
+                    ui.checkbox(&mut settings_draft.audio_enabled, "Lire l'audio");
+                    let mut volume = settings_draft.volume.min(100);
+                    ui.add_enabled_ui(settings_draft.audio_enabled, |ui| {
+                        ui.add(
+                            egui::Slider::new(&mut volume, 0..=100)
+                                .text("Volume")
+                                .suffix(" %"),
+                        );
+                    });
+                    settings_draft.volume = volume;
+
+                    egui::ComboBox::from_label("Mode d'ajustement")
+                        .selected_text(settings_draft.fit_mode.label())
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut settings_draft.fit_mode,
+                                FitMode::Automatic,
+                                "Automatique",
+                            );
+                            ui.selectable_value(
+                                &mut settings_draft.fit_mode,
+                                FitMode::Fill,
+                                "Remplir",
+                            );
+                            ui.selectable_value(
+                                &mut settings_draft.fit_mode,
+                                FitMode::Fit,
+                                "Ajuster",
+                            );
+                            ui.selectable_value(
+                                &mut settings_draft.fit_mode,
+                                FitMode::Stretch,
+                                "Étirer",
+                            );
+                        });
+
+                    let mut limit_fps = settings_draft.max_fps.is_some();
+                    let mut max_fps = settings_draft
+                        .max_fps
+                        .unwrap_or(30)
+                        .clamp(MIN_FPS_LIMIT, MAX_FPS_LIMIT);
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut limit_fps, "Limiter les FPS");
+                        if limit_fps {
+                            ui.add(
+                                egui::DragValue::new(&mut max_fps)
+                                    .range(MIN_FPS_LIMIT..=MAX_FPS_LIMIT)
+                                    .suffix(" FPS"),
+                            );
+                        }
+                    });
+                    settings_draft.max_fps = limit_fps.then_some(max_fps);
+                    ui.checkbox(
+                        &mut settings_draft.hwdec_enabled,
+                        "Décodage matériel automatique",
+                    );
+
+                    ui.separator();
+                    ui.label(
+                        RichText::new(format!("mpv : {}", self.config.mpv_path().display()))
+                            .size(11.0)
+                            .color(MUTED),
+                    );
+                    if ui.button("Choisir mpv.exe").clicked() {
+                        want_choose_mpv = true;
+                    }
+                    if ui.button("Enregistrer et appliquer").clicked() {
+                        apply_mpv_settings = true;
+                    }
+                });
+        }
+        self.settings_open = settings_open;
+
         if autostart_changed {
             match crate::autostart::set_enabled(start_with_windows) {
                 Ok(()) => {
@@ -751,6 +851,18 @@ impl eframe::App for App {
                 Err(error) => {
                     self.status = format!("Modification du démarrage Windows impossible : {error}");
                 }
+            }
+        }
+        self.settings_draft = settings_draft;
+        if apply_mpv_settings {
+            self.config.mpv_settings = self.settings_draft.clone();
+            match self.config.mpv_settings.validate() {
+                Err(error) => self.status = error,
+                Ok(()) if running => match self.selected_index() {
+                    Some(index) => self.apply(index),
+                    None => self.save_config("Réglages mpv enregistrés".to_string()),
+                },
+                Ok(()) => self.save_config("Réglages mpv enregistrés".to_string()),
             }
         }
         if display_changed {

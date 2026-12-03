@@ -1,6 +1,68 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+pub const MIN_FPS_LIMIT: u32 = 10;
+pub const MAX_FPS_LIMIT: u32 = 120;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum FitMode {
+    #[default]
+    Automatic,
+    Fill,
+    Fit,
+    Stretch,
+}
+
+impl FitMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Automatic => "Automatique",
+            Self::Fill => "Remplir",
+            Self::Fit => "Ajuster",
+            Self::Stretch => "Étirer",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MpvSettings {
+    pub audio_enabled: bool,
+    pub volume: u8,
+    pub fit_mode: FitMode,
+    pub max_fps: Option<u32>,
+    pub hwdec_enabled: bool,
+}
+
+impl Default for MpvSettings {
+    fn default() -> Self {
+        Self {
+            audio_enabled: false,
+            volume: 100,
+            fit_mode: FitMode::Automatic,
+            max_fps: None,
+            hwdec_enabled: true,
+        }
+    }
+}
+
+impl MpvSettings {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.volume > 100 {
+            return Err("Le volume doit être compris entre 0 et 100 %".to_string());
+        }
+        if let Some(fps) = self.max_fps
+            && !(MIN_FPS_LIMIT..=MAX_FPS_LIMIT).contains(&fps)
+        {
+            return Err(format!(
+                "La limite de FPS doit être comprise entre {MIN_FPS_LIMIT} et {MAX_FPS_LIMIT}"
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Config {
@@ -9,6 +71,7 @@ pub struct Config {
     pub mpv: Option<PathBuf>,
     pub display: Option<String>,
     pub rotation_interval_minutes: Option<u32>,
+    pub mpv_settings: MpvSettings,
 }
 
 impl Config {
@@ -118,19 +181,26 @@ pub fn exe_dir() -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{Config, backup_path, exe_dir, load_config_file, migrate_file, save_config_file};
+    use super::{
+        Config, FitMode, MAX_FPS_LIMIT, MIN_FPS_LIMIT, MpvSettings, backup_path, exe_dir,
+        load_config_file, migrate_file, save_config_file,
+    };
     use std::fs;
     use std::path::PathBuf;
 
     #[test]
     fn deserialization_defaults_missing_config_fields() {
-        let config: Config = serde_json::from_str("{}").expect("deserialize empty config");
+        let config: Config = serde_json::from_str(
+            r#"{"library":[],"selected":null,"mpv":null,"display":null,"rotation_interval_minutes":null}"#,
+        )
+        .expect("deserialize config without new mpv settings");
 
         assert!(config.library.is_empty());
         assert!(config.selected.is_none());
         assert!(config.mpv.is_none());
         assert!(config.display.is_none());
         assert!(config.rotation_interval_minutes.is_none());
+        assert_eq!(config.mpv_settings, MpvSettings::default());
     }
 
     #[test]
@@ -141,6 +211,7 @@ mod tests {
         assert!(defaults.mpv.is_none());
         assert!(defaults.display.is_none());
         assert!(defaults.rotation_interval_minutes.is_none());
+        assert_eq!(defaults.mpv_settings, MpvSettings::default());
 
         let config = Config {
             library: vec![PathBuf::from(r"C:\Wallpapers\fond 1.jpg")],
@@ -148,6 +219,13 @@ mod tests {
             mpv: Some(PathBuf::from(r"tools\mpv.exe")),
             display: Some(r"\\.\DISPLAY2".to_string()),
             rotation_interval_minutes: Some(10),
+            mpv_settings: MpvSettings {
+                audio_enabled: true,
+                volume: 45,
+                fit_mode: FitMode::Fill,
+                max_fps: Some(30),
+                hwdec_enabled: false,
+            },
         };
         let serialized = serde_json::to_string(&config).expect("serialize config");
         let deserialized: Config = serde_json::from_str(&serialized).expect("deserialize config");
@@ -159,6 +237,38 @@ mod tests {
         assert_eq!(
             deserialized.rotation_interval_minutes,
             config.rotation_interval_minutes
+        );
+        assert_eq!(deserialized.mpv_settings, config.mpv_settings);
+    }
+
+    #[test]
+    fn mpv_settings_validate_volume_and_fps_ranges() {
+        let defaults = MpvSettings::default();
+        assert!(defaults.validate().is_ok());
+
+        assert!(
+            MpvSettings {
+                volume: 101,
+                ..defaults.clone()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            MpvSettings {
+                max_fps: Some(MIN_FPS_LIMIT - 1),
+                ..defaults.clone()
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            MpvSettings {
+                max_fps: Some(MAX_FPS_LIMIT + 1),
+                ..defaults
+            }
+            .validate()
+            .is_err()
         );
     }
 
