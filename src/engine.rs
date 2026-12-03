@@ -56,15 +56,20 @@ impl Engine {
         Ok(())
     }
 
-    pub fn apply(&mut self, media: &Path, mpv: &Path) -> Result<(), String> {
+    pub fn apply(
+        &mut self,
+        media: &Path,
+        mpv: &Path,
+        selected_display: Option<&str>,
+    ) -> Result<(), String> {
         if !media.exists() {
             return Err(format!("Fichier introuvable : {}", media.display()));
         }
         Self::validate_mpv(mpv)?;
-
-        self.stop_all()?;
         let target = crate::workerw::find_target()
             .ok_or_else(|| "Impossible de trouver le bureau (Progman)".to_string())?;
+        crate::workerw::validate_display(selected_display)?;
+        self.stop_all()?;
 
         let args = mpv_args(media, target.parent as usize, &pipe_path(&self.pipe_id));
         let spawn_mpv = |flags| {
@@ -93,7 +98,7 @@ impl Engine {
         self.child = Some(child);
         self.paused = false;
 
-        if let Err(err) = crate::workerw::attach_layered(&target) {
+        if let Err(err) = crate::workerw::attach_layered(&target, selected_display) {
             return match self.stop() {
                 Ok(()) => Err(err),
                 Err(stop_err) => Err(format!("{err}; arrêt de mpv impossible : {stop_err}")),

@@ -1,11 +1,12 @@
 use std::ptr;
 use std::time::Duration;
 use winapi::shared::minwindef::{BOOL, FALSE, LPARAM, TRUE};
-use winapi::shared::windef::{HWND, RECT};
+use winapi::shared::windef::{HDC, HMONITOR, HWND, LPRECT, POINT};
 use winapi::um::winuser::{
-    EnumWindows, FindWindowExW, FindWindowW, GWL_EXSTYLE, GetClientRect, GetWindowLongW,
-    GetWindowTextW, GetWindowThreadProcessId, LWA_ALPHA, SMTO_NORMAL, SW_RESTORE, SW_SHOW,
-    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SendMessageTimeoutW, SetForegroundWindow,
+    EnumDisplayMonitors, EnumWindows, FindWindowExW, FindWindowW, GWL_EXSTYLE, GetMonitorInfoW,
+    GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId, LWA_ALPHA, MONITORINFOEXW,
+    MONITORINFOF_PRIMARY, SMTO_NORMAL, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+    SWP_SHOWWINDOW, ScreenToClient, SendMessageTimeoutW, SetForegroundWindow,
     SetLayeredWindowAttributes, SetWindowLongW, SetWindowPos, ShowWindow, WS_EX_LAYERED,
 };
 
@@ -14,6 +15,120 @@ pub const APP_WINDOW_TITLE: &str = "LivePaper";
 pub struct Target {
     pub parent: HWND,
     pub shell_view: Option<HWND>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DisplayRect {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+impl DisplayRect {
+    fn union(self, other: Self) -> Self {
+        Self {
+            left: self.left.min(other.left),
+            top: self.top.min(other.top),
+            right: self.right.max(other.right),
+            bottom: self.bottom.max(other.bottom),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct DisplayInfo {
+    pub device: String,
+    pub width: i32,
+    pub height: i32,
+    pub primary: bool,
+    rect: DisplayRect,
+}
+
+impl DisplayInfo {
+    pub fn label(&self) -> String {
+        let primary = if self.primary { " · principal" } else { "" };
+        format!(
+            "{}{} — {} × {}",
+            self.device, primary, self.width, self.height
+        )
+    }
+}
+
+struct DisplayEnumeration {
+    displays: Vec<DisplayInfo>,
+    error: Option<std::io::Error>,
+}
+
+unsafe extern "system" fn enum_display_proc(
+    monitor: HMONITOR,
+    _dc: HDC,
+    _rect: LPRECT,
+    lparam: LPARAM,
+) -> BOOL {
+    // SAFETY: EnumDisplayMonitors synchronously passes the state owned by
+    // available_displays for the duration of this callback.
+    unsafe {
+        let enumeration = &mut *(lparam as *mut DisplayEnumeration);
+        let mut info: MONITORINFOEXW = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        if GetMonitorInfoW(monitor, (&mut info as *mut MONITORINFOEXW).cast()) == 0 {
+            enumeration.error = Some(std::io::Error::last_os_error());
+            return FALSE;
+        }
+        let name_len = info
+            .szDevice
+            .iter()
+            .position(|character| *character == 0)
+            .unwrap_or(info.szDevice.len());
+        let rect = DisplayRect {
+            left: info.rcMonitor.left,
+            top: info.rcMonitor.top,
+            right: info.rcMonitor.right,
+            bottom: info.rcMonitor.bottom,
+        };
+        enumeration.displays.push(DisplayInfo {
+            device: String::from_utf16_lossy(&info.szDevice[..name_len]),
+            width: rect.right - rect.left,
+            height: rect.bottom - rect.top,
+            primary: info.dwFlags & MONITORINFOF_PRIMARY != 0,
+            rect,
+        });
+        TRUE
+    }
+}
+
+pub fn available_displays() -> Result<Vec<DisplayInfo>, String> {
+    let mut enumeration = DisplayEnumeration {
+        displays: Vec::new(),
+        error: None,
+    };
+    // SAFETY: the callback only accesses enumeration during this synchronous call.
+    let success = unsafe {
+        EnumDisplayMonitors(
+            ptr::null_mut(),
+            ptr::null(),
+            Some(enum_display_proc),
+            &mut enumeration as *mut _ as LPARAM,
+        )
+    };
+    if let Some(error) = enumeration.error {
+        return Err(format!("Impossible d'énumérer les écrans : {error}"));
+    }
+    if success == 0 {
+        return Err(format!(
+            "Impossible d'énumérer les écrans : {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    if enumeration.displays.is_empty() {
+        return Err("Aucun écran détecté".to_string());
+    }
+    Ok(enumeration.displays)
+}
+
+pub fn validate_display(selected_display: Option<&str>) -> Result<(), String> {
+    display_bounds(&available_displays()?, selected_display).map(|_| ())
 }
 
 fn wide(value: &str) -> Vec<u16> {
@@ -133,7 +248,27 @@ pub fn find_target() -> Option<Target> {
     }
 }
 
-pub fn attach_layered(target: &Target) -> Result<(), String> {
+fn display_bounds(
+    displays: &[DisplayInfo],
+    selected_display: Option<&str>,
+) -> Result<DisplayRect, String> {
+    if let Some(selected_display) = selected_display {
+        return displays
+            .iter()
+            .find(|display| display.device.eq_ignore_ascii_case(selected_display))
+            .map(|display| display.rect)
+            .ok_or_else(|| {
+                format!("L'écran sélectionné n'est plus disponible : {selected_display}")
+            });
+    }
+    displays
+        .iter()
+        .map(|display| display.rect)
+        .reduce(DisplayRect::union)
+        .ok_or_else(|| "Aucun écran détecté".to_string())
+}
+
+pub fn attach_layered(target: &Target, selected_display: Option<&str>) -> Result<(), String> {
     // SAFETY: target HWNDs originate from desktop enumeration and hwnd is found
     // as a child of target.parent before Win32 style/geometry APIs are called.
     unsafe {
@@ -151,18 +286,29 @@ pub fn attach_layered(target: &Target) -> Result<(), String> {
                     SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
                 }
 
-                let mut rect: RECT = std::mem::zeroed();
-                if GetClientRect(target.parent, &mut rect) == 0 {
-                    return Err("Impossible de mesurer la zone du bureau".to_string());
+                let displays = available_displays()?;
+                let bounds = display_bounds(&displays, selected_display)?;
+                let mut top_left = POINT {
+                    x: bounds.left,
+                    y: bounds.top,
+                };
+                let mut bottom_right = POINT {
+                    x: bounds.right,
+                    y: bounds.bottom,
+                };
+                if ScreenToClient(target.parent, &mut top_left) == 0
+                    || ScreenToClient(target.parent, &mut bottom_right) == 0
+                {
+                    return Err("Impossible de positionner le fond sur l'écran choisi".to_string());
                 }
                 let insert_after = target.shell_view.unwrap_or(ptr::null_mut());
                 if SetWindowPos(
                     hwnd,
                     insert_after,
-                    0,
-                    0,
-                    rect.right - rect.left,
-                    rect.bottom - rect.top,
+                    top_left.x,
+                    top_left.y,
+                    bottom_right.x - top_left.x,
+                    bottom_right.y - top_left.y,
                     SWP_NOACTIVATE | SWP_SHOWWINDOW,
                 ) == 0
                 {
@@ -196,5 +342,86 @@ unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
             }
         }
         TRUE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DisplayInfo, DisplayRect, available_displays, display_bounds};
+
+    fn display(device: &str, rect: DisplayRect) -> DisplayInfo {
+        DisplayInfo {
+            device: device.to_string(),
+            width: rect.right - rect.left,
+            height: rect.bottom - rect.top,
+            primary: false,
+            rect,
+        }
+    }
+
+    #[test]
+    fn all_displays_include_negative_origins_in_the_virtual_bounds() {
+        let displays = [
+            display(
+                r"\\.\DISPLAY1",
+                DisplayRect {
+                    left: 0,
+                    top: 0,
+                    right: 1920,
+                    bottom: 1080,
+                },
+            ),
+            display(
+                r"\\.\DISPLAY2",
+                DisplayRect {
+                    left: -1600,
+                    top: -200,
+                    right: 0,
+                    bottom: 700,
+                },
+            ),
+        ];
+
+        assert_eq!(
+            display_bounds(&displays, None).expect("all display bounds"),
+            DisplayRect {
+                left: -1600,
+                top: -200,
+                right: 1920,
+                bottom: 1080,
+            }
+        );
+    }
+
+    #[test]
+    fn selected_display_uses_its_own_bounds_case_insensitively() {
+        let displays = [display(
+            r"\\.\DISPLAY2",
+            DisplayRect {
+                left: -1600,
+                top: 0,
+                right: 0,
+                bottom: 900,
+            },
+        )];
+
+        assert_eq!(
+            display_bounds(&displays, Some(r"\\.\display2")).expect("selected display"),
+            displays[0].rect
+        );
+        assert!(display_bounds(&displays, Some(r"\\.\DISPLAY3")).is_err());
+    }
+
+    #[test]
+    fn monitor_enumeration_returns_valid_display_geometry() {
+        let displays = available_displays().expect("enumerate connected displays");
+
+        assert!(!displays.is_empty());
+        assert!(displays.iter().any(|display| display.primary));
+        assert!(
+            displays
+                .iter()
+                .all(|display| display.width > 0 && display.height > 0)
+        );
     }
 }

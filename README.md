@@ -8,6 +8,8 @@ Lorsque l'icône est disponible, fermer la fenêtre masque LivePaper dans la zon
 
 La case **Lancer avec Windows** active le démarrage automatique pour l'utilisateur courant et réapplique le dernier fond via `--apply-last`.
 
+Le sélecteur **Écran cible** permet de choisir un écran précis ou d'étendre le fond à tous les écrans.
+
 ## Prerequis
 
 - Rust 1.95 ou plus récent

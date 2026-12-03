@@ -42,6 +42,7 @@ struct App {
     thumbnails: HashMap<PathBuf, ThumbnailState>,
     thumbnail_requests: Sender<ThumbnailRequest>,
     thumbnail_results: Receiver<ThumbnailResult>,
+    displays: Vec<crate::workerw::DisplayInfo>,
     start_with_windows: bool,
     tray: Option<TrayController>,
     tray_updates: Receiver<TrayUpdate>,
@@ -139,6 +140,13 @@ impl App {
         if let Some(error) = startup_error {
             status = format!("{status} — Démarrage Windows indisponible : {error}");
         }
+        let displays = match crate::workerw::available_displays() {
+            Ok(displays) => displays,
+            Err(error) => {
+                status = format!("{status} — Écrans indisponibles : {error}");
+                Vec::new()
+            }
+        };
         let mpv_error = Engine::validate_mpv(&config.mpv_path()).err();
         if let Some(err) = &mpv_error
             && status == "Prêt"
@@ -149,7 +157,7 @@ impl App {
         if mpv_error.is_none()
             && let Some(last) = config.selected.clone()
             && last.exists()
-            && let Err(err) = engine.apply(&last, &config.mpv_path())
+            && let Err(err) = engine.apply(&last, &config.mpv_path(), config.display.as_deref())
         {
             status = err;
         }
@@ -184,6 +192,7 @@ impl App {
             thumbnails: HashMap::new(),
             thumbnail_requests,
             thumbnail_results,
+            displays,
             start_with_windows,
             tray,
             tray_updates,
@@ -285,10 +294,9 @@ impl App {
         self.mpv_error = None;
         if let Some(selected) = self.config.selected.clone().filter(|path| path.exists()) {
             let mpv_path = self.config.mpv_path();
-            match self
-                .lock_engine()
-                .and_then(|mut engine| engine.apply(&selected, &mpv_path))
-            {
+            match self.lock_engine().and_then(|mut engine| {
+                engine.apply(&selected, &mpv_path, self.config.display.as_deref())
+            }) {
                 Ok(()) => self.save_config("Fond appliqué".to_string()),
                 Err(err) => self.status = err,
             }
@@ -304,7 +312,7 @@ impl App {
         let mpv_path = self.config.mpv_path();
         match self
             .lock_engine()
-            .and_then(|mut engine| engine.apply(&path, &mpv_path))
+            .and_then(|mut engine| engine.apply(&path, &mpv_path, self.config.display.as_deref()))
         {
             Ok(()) => {
                 self.config.selected = Some(path);
@@ -417,6 +425,8 @@ impl eframe::App for App {
         let mut want_choose_mpv = false;
         let mut want_random = false;
         let mut want_stop = false;
+        let mut selected_display = self.config.display.clone();
+        let mut display_changed = false;
         let mut start_with_windows = self.start_with_windows;
         let mut autostart_changed = false;
         let mut visible_paths_without_thumbnails = Vec::new();
@@ -442,6 +452,38 @@ impl eframe::App for App {
                             .changed();
                     });
                 });
+                egui::ComboBox::from_label("Écran cible")
+                    .selected_text(
+                        selected_display
+                            .as_deref()
+                            .and_then(|device| {
+                                self.displays
+                                    .iter()
+                                    .find(|display| display.device.eq_ignore_ascii_case(device))
+                            })
+                            .map(crate::workerw::DisplayInfo::label)
+                            .unwrap_or_else(|| {
+                                if selected_display.is_some() {
+                                    "Écran indisponible".to_string()
+                                } else {
+                                    "Tous les écrans".to_string()
+                                }
+                            }),
+                    )
+                    .show_ui(ui, |ui| {
+                        display_changed |= ui
+                            .selectable_value(&mut selected_display, None, "Tous les écrans")
+                            .changed();
+                        for display in &self.displays {
+                            display_changed |= ui
+                                .selectable_value(
+                                    &mut selected_display,
+                                    Some(display.device.clone()),
+                                    display.label(),
+                                )
+                                .changed();
+                        }
+                    });
                 if let Some(err) = &self.mpv_error {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(err).color(DANGER));
@@ -595,6 +637,18 @@ impl eframe::App for App {
                 Err(error) => {
                     self.status = format!("Modification du démarrage Windows impossible : {error}");
                 }
+            }
+        }
+        if display_changed {
+            self.config.display = selected_display;
+            if running {
+                if let Some(index) = self.selected_index() {
+                    self.apply(index);
+                } else {
+                    self.save_config("Écran cible enregistré".to_string());
+                }
+            } else {
+                self.save_config("Écran cible enregistré".to_string());
             }
         }
 

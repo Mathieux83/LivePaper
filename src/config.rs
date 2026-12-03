@@ -7,6 +7,7 @@ pub struct Config {
     pub library: Vec<PathBuf>,
     pub selected: Option<PathBuf>,
     pub mpv: Option<PathBuf>,
+    pub display: Option<String>,
 }
 
 impl Config {
@@ -127,6 +128,7 @@ mod tests {
         assert!(config.library.is_empty());
         assert!(config.selected.is_none());
         assert!(config.mpv.is_none());
+        assert!(config.display.is_none());
     }
 
     #[test]
@@ -135,11 +137,13 @@ mod tests {
         assert!(defaults.library.is_empty());
         assert!(defaults.selected.is_none());
         assert!(defaults.mpv.is_none());
+        assert!(defaults.display.is_none());
 
         let config = Config {
             library: vec![PathBuf::from(r"C:\Wallpapers\fond 1.jpg")],
             selected: Some(PathBuf::from(r"C:\Wallpapers\fond 1.jpg")),
             mpv: Some(PathBuf::from(r"tools\mpv.exe")),
+            display: Some(r"\\.\DISPLAY2".to_string()),
         };
         let serialized = serde_json::to_string(&config).expect("serialize config");
         let deserialized: Config = serde_json::from_str(&serialized).expect("deserialize config");
@@ -147,6 +151,7 @@ mod tests {
         assert_eq!(deserialized.library, config.library);
         assert_eq!(deserialized.selected, config.selected);
         assert_eq!(deserialized.mpv, config.mpv);
+        assert_eq!(deserialized.display, config.display);
     }
 
     #[test]
