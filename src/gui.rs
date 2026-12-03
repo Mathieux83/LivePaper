@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const BG: Color32 = Color32::from_rgb(17, 17, 24);
 const CARD: Color32 = Color32::from_rgb(28, 28, 40);
@@ -22,6 +22,8 @@ const VIDEO: Color32 = Color32::from_rgb(56, 189, 248);
 const IMAGE: Color32 = Color32::from_rgb(74, 222, 128);
 const MUTED: Color32 = Color32::from_rgb(148, 148, 172);
 const DANGER: Color32 = Color32::from_rgb(248, 113, 113);
+const DEFAULT_ROTATION_INTERVAL_MINUTES: u32 = 5;
+const MAX_ROTATION_INTERVAL_MINUTES: u32 = 1440;
 
 enum Action {
     Apply(usize),
@@ -43,6 +45,7 @@ struct App {
     thumbnail_requests: Sender<ThumbnailRequest>,
     thumbnail_results: Receiver<ThumbnailResult>,
     displays: Vec<crate::workerw::DisplayInfo>,
+    next_rotation_at: Option<Instant>,
     start_with_windows: bool,
     tray: Option<TrayController>,
     tray_updates: Receiver<TrayUpdate>,
@@ -73,6 +76,39 @@ impl App {
             } else {
                 Some(0)
             })
+    }
+
+    fn reset_rotation_timer(&mut self) -> Result<(), String> {
+        self.next_rotation_at = rotation_deadline(self.config.rotation_interval_minutes)?;
+        Ok(())
+    }
+
+    fn poll_rotation(&mut self) {
+        let Some(deadline) = self.next_rotation_at else {
+            return;
+        };
+        if Instant::now() < deadline {
+            return;
+        }
+        if let Err(error) = self.reset_rotation_timer() {
+            self.status = error;
+            return;
+        }
+
+        match self.engine_state() {
+            Ok((true, false)) => {
+                if let Some(index) =
+                    next_library_index(&self.config.library, self.config.selected.as_ref())
+                {
+                    self.apply(index);
+                } else {
+                    self.status =
+                        "La rotation automatique nécessite au moins deux fonds".to_string();
+                }
+            }
+            Ok(_) => {}
+            Err(error) => self.status = error,
+        }
     }
 
     fn play_pause(&mut self) {
@@ -110,7 +146,12 @@ impl App {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                 }
                 TrayUpdate::Status(status) => self.status = status,
-                TrayUpdate::Selected(path) => self.config.selected = Some(path),
+                TrayUpdate::Selected(path) => {
+                    self.config.selected = Some(path);
+                    if let Err(error) = self.reset_rotation_timer() {
+                        self.status = error;
+                    }
+                }
             }
         }
 
@@ -140,6 +181,13 @@ impl App {
         if let Some(error) = startup_error {
             status = format!("{status} — Démarrage Windows indisponible : {error}");
         }
+        let next_rotation_at = match rotation_deadline(config.rotation_interval_minutes) {
+            Ok(deadline) => deadline,
+            Err(error) => {
+                status = format!("{status} — {error}");
+                None
+            }
+        };
         let displays = match crate::workerw::available_displays() {
             Ok(displays) => displays,
             Err(error) => {
@@ -193,6 +241,7 @@ impl App {
             thumbnail_requests,
             thumbnail_results,
             displays,
+            next_rotation_at,
             start_with_windows,
             tray,
             tray_updates,
@@ -297,7 +346,12 @@ impl App {
             match self.lock_engine().and_then(|mut engine| {
                 engine.apply(&selected, &mpv_path, self.config.display.as_deref())
             }) {
-                Ok(()) => self.save_config("Fond appliqué".to_string()),
+                Ok(()) => {
+                    self.save_config("Fond appliqué".to_string());
+                    if let Err(error) = self.reset_rotation_timer() {
+                        self.status = error;
+                    }
+                }
                 Err(err) => self.status = err,
             }
         } else {
@@ -317,6 +371,9 @@ impl App {
             Ok(()) => {
                 self.config.selected = Some(path);
                 self.save_config("Fond appliqué".to_string());
+                if let Err(error) = self.reset_rotation_timer() {
+                    self.status = error;
+                }
             }
             Err(err) => self.status = err,
         }
@@ -349,6 +406,40 @@ impl App {
             Err(err) => err,
         };
     }
+}
+
+fn rotation_period(minutes: Option<u32>) -> Result<Option<Duration>, String> {
+    match minutes {
+        None => Ok(None),
+        Some(minutes) if (1..=MAX_ROTATION_INTERVAL_MINUTES).contains(&minutes) => {
+            Ok(Some(Duration::from_secs(u64::from(minutes) * 60)))
+        }
+        Some(_) => Err(format!(
+            "L'intervalle de rotation doit être compris entre 1 et {MAX_ROTATION_INTERVAL_MINUTES} minutes"
+        )),
+    }
+}
+
+fn rotation_deadline(minutes: Option<u32>) -> Result<Option<Instant>, String> {
+    rotation_period(minutes)?
+        .map(|period| {
+            Instant::now()
+                .checked_add(period)
+                .ok_or_else(|| "L'intervalle de rotation est trop long".to_string())
+        })
+        .transpose()
+}
+
+fn next_library_index(library: &[PathBuf], selected: Option<&PathBuf>) -> Option<usize> {
+    if library.len() < 2 {
+        return None;
+    }
+    let Some(current_index) =
+        selected.and_then(|selected| library.iter().position(|path| path == selected))
+    else {
+        return Some(0);
+    };
+    Some((current_index + 1) % library.len())
 }
 
 fn badge(ui: &mut egui::Ui, text: &str, color: Color32) {
@@ -395,6 +486,8 @@ impl eframe::App for App {
         self.poll_tray_updates(ctx);
         if self.exit_requested.load(Ordering::Acquire) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else {
+            self.poll_rotation();
         }
         if self.window_hidden && !self.exit_requested.load(Ordering::Acquire) {
             ctx.request_repaint_after(Duration::from_millis(250));
@@ -427,6 +520,13 @@ impl eframe::App for App {
         let mut want_stop = false;
         let mut selected_display = self.config.display.clone();
         let mut display_changed = false;
+        let mut rotation_enabled = self.config.rotation_interval_minutes.is_some();
+        let mut rotation_minutes = self
+            .config
+            .rotation_interval_minutes
+            .unwrap_or(DEFAULT_ROTATION_INTERVAL_MINUTES)
+            .clamp(1, MAX_ROTATION_INTERVAL_MINUTES);
+        let mut rotation_changed = false;
         let mut start_with_windows = self.start_with_windows;
         let mut autostart_changed = false;
         let mut visible_paths_without_thumbnails = Vec::new();
@@ -484,6 +584,20 @@ impl eframe::App for App {
                                 .changed();
                         }
                     });
+                ui.horizontal(|ui| {
+                    rotation_changed |= ui
+                        .checkbox(&mut rotation_enabled, "Rotation automatique")
+                        .changed();
+                    if rotation_enabled {
+                        rotation_changed |= ui
+                            .add(
+                                egui::DragValue::new(&mut rotation_minutes)
+                                    .range(1..=MAX_ROTATION_INTERVAL_MINUTES)
+                                    .suffix(" min"),
+                            )
+                            .changed();
+                    }
+                });
                 if let Some(err) = &self.mpv_error {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(err).color(DANGER));
@@ -651,6 +765,18 @@ impl eframe::App for App {
                 self.save_config("Écran cible enregistré".to_string());
             }
         }
+        if rotation_changed {
+            self.config.rotation_interval_minutes = rotation_enabled.then_some(rotation_minutes);
+            match self.reset_rotation_timer() {
+                Ok(()) => self.save_config(match self.config.rotation_interval_minutes {
+                    Some(minutes) => {
+                        format!("Rotation automatique activée : toutes les {minutes} min")
+                    }
+                    None => "Rotation automatique désactivée".to_string(),
+                }),
+                Err(error) => self.status = error,
+            }
+        }
 
         for path in visible_paths_without_thumbnails {
             self.request_thumbnail(path);
@@ -674,6 +800,9 @@ impl eframe::App for App {
         }
         if want_toggle {
             self.play_pause();
+        }
+        if let Some(deadline) = self.next_rotation_at {
+            ctx.request_repaint_after(deadline.saturating_duration_since(Instant::now()));
         }
     }
 }
@@ -718,5 +847,42 @@ pub fn run() {
 
     if let Err(err) = result {
         eprintln!("Erreur d'interface : {err}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_ROTATION_INTERVAL_MINUTES, next_library_index, rotation_period};
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    #[test]
+    fn rotation_interval_is_optional_and_bounded() {
+        assert_eq!(rotation_period(None).expect("disabled interval"), None);
+        assert_eq!(
+            rotation_period(Some(1)).expect("minimum interval"),
+            Some(Duration::from_secs(60))
+        );
+        assert!(
+            rotation_period(Some(MAX_ROTATION_INTERVAL_MINUTES))
+                .expect("maximum interval")
+                .is_some()
+        );
+        assert!(rotation_period(Some(0)).is_err());
+        assert!(rotation_period(Some(MAX_ROTATION_INTERVAL_MINUTES + 1)).is_err());
+    }
+
+    #[test]
+    fn rotation_moves_forward_and_wraps_to_the_first_library_item() {
+        let library = [
+            PathBuf::from("first.mp4"),
+            PathBuf::from("second.mp4"),
+            PathBuf::from("third.mp4"),
+        ];
+
+        assert_eq!(next_library_index(&library, Some(&library[0])), Some(1));
+        assert_eq!(next_library_index(&library, Some(&library[2])), Some(0));
+        assert_eq!(next_library_index(&library, None), Some(0));
+        assert_eq!(next_library_index(&library[..1], Some(&library[0])), None);
     }
 }

@@ -10,6 +10,8 @@ La case **Lancer avec Windows** active le démarrage automatique pour l'utilisat
 
 Le sélecteur **Écran cible** permet de choisir un écran précis ou d'étendre le fond à tous les écrans.
 
+La **Rotation automatique** fait défiler la bibliothèque dans l'ordre choisi, à un intervalle réglable de 1 à 1 440 minutes pendant la lecture ; elle reste active lorsque la fenêtre est masquée dans la zone de notification.
+
 ## Prerequis
 
 - Rust 1.95 ou plus récent

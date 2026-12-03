@@ -8,10 +8,10 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 
 ## État actuel
 
-- **Dernière mise à jour** : 2026-12-03 (P2-04 terminé)
-- **Compile** : `fmt`, `clippy -D warnings`, `build` et 26 tests passent
-- **Testé sous Windows** : énumération et géométrie d'écran validées ; configuration multi-écran non vérifiée visuellement (un seul écran disponible)
-- **Fonctionnel** : GUI, CLI, bibliothèque, miniatures asynchrones et cache local, drag & drop, pause / reprise via IPC mpv, tray, démarrage Windows et cible d'écran
+- **Dernière mise à jour** : 2026-12-03 (P2-05 terminé)
+- **Compile** : `fmt`, `clippy -D warnings`, `build` et 28 tests passent
+- **Testé sous Windows** : logique d'intervalle et de rotation testée ; cycle GUI/mpv non vérifié visuellement
+- **Fonctionnel** : GUI, CLI, bibliothèque, miniatures asynchrones et cache local, drag & drop, pause / reprise via IPC mpv, tray, démarrage Windows, cible d'écran et rotation automatique
 - **Régression connue** : aucune pour P0-01
 - **Bug CLI** : P0-05 corrigé (binaire console natif, sortie CLI flushée)
 
@@ -56,7 +56,7 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 - [x] **P2-02 — Icône de zone de notification** : commandes, réouverture et fermeture complète de l'application confirmées par l'utilisateur ; 21 tests et contrôles Rust passent.
 - [x] **P2-03 — Démarrage automatique avec Windows** : case à cocher dans l'interface, entrée HKCU Run lançant `--apply-last` avec le chemin cité ; bascule du registre testée, UI non vérifiée visuellement.
 - [x] **P2-04 — Multi-écrans** : choix d'un écran ou de tous, géométrie virtuelle testée ; multi-écran réel non vérifié (un seul écran disponible).
-- [ ] **P2-05 — Rotation automatique** à intervalle configurable.
+- [x] **P2-05 — Rotation automatique** : défilement séquentiel réglable de 1 à 1 440 minutes, suspendu en pause et actif fenêtre masquée ; logique testée, cycle GUI/mpv non vérifié visuellement.
 - [ ] **P2-06 — Panneau de réglages** : audio / volume, mode d'ajustement (remplir / ajuster / étirer), limite de FPS, chemin de mpv, `hwdec`.
 - [ ] **P2-07 — Pause intelligente** quand une application plein écran est au premier plan, ou sur batterie.
 - [ ] **P2-08 — Recherche, filtre et tri** dans la bibliothèque ; dossiers surveillés.
@@ -83,6 +83,7 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 
 ## Journal (le plus récent en premier)
 
+- **2026-12-03** — P2-05 terminé : rotation séquentielle configurable, persistée et active en arrière-plan dans le tray ; `fmt`, clippy, build et 28 tests passent, cycle GUI/mpv réel non vérifié.
 - **2026-12-03** — P2-04 terminé : sélecteur d'écran/tous les écrans propagé à GUI, CLI et tray, préférence persistée ; `fmt`, clippy, build et 26 tests passent, géométrie multi-écran réelle non vérifiée (un seul écran disponible).
 - **2026-12-03** — P2-03 terminé : case à cocher pour l'entrée HKCU Run vers `--apply-last`, commande préservant les chemins Unicode/espaces ; test de bascule registre isolé, `fmt`, clippy, build et 23 tests passent, UI non vérifiée visuellement.
 - **2026-12-03** — P2-02 terminé : fenêtre ciblée par PID et titre, réveillée sans activation, puis fermeture egui ; l'utilisateur confirme que le processus et le tray se ferment, `fmt`, clippy, build, 21 tests et Release passent.

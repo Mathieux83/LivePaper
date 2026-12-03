@@ -367,6 +367,7 @@ mod tests {
             selected: Some(PathBuf::from("missing.mp4")),
             mpv: None,
             display: None,
+            rotation_interval_minutes: None,
         };
 
         assert_eq!(selected_path(&config), Some(PathBuf::from("first.mp4")));
