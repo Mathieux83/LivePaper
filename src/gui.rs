@@ -56,6 +56,7 @@ struct App {
     media_filter: MediaFilter,
     library_sort: LibrarySort,
     watched_folders_open: bool,
+    pending_removal: Option<PathBuf>,
     start_with_windows: bool,
     settings_open: bool,
     tray: Option<TrayController>,
@@ -314,6 +315,7 @@ impl App {
             media_filter: MediaFilter::All,
             library_sort: LibrarySort::NameAscending,
             watched_folders_open: false,
+            pending_removal: None,
             start_with_windows,
             settings_open: false,
             tray,
@@ -535,14 +537,16 @@ impl App {
     }
 
     fn remove(&mut self, path: &PathBuf) {
-        if let Some(index) = self.config.library.iter().position(|item| item == path) {
-            let removed = self.config.library.remove(index);
-            self.thumbnails.remove(&removed);
-            if self.config.selected.as_ref() == Some(&removed) {
-                self.config.selected = None;
-            }
-            self.save_config("Fond supprimé".to_string());
+        let Some(index) = self.config.library.iter().position(|item| item == path) else {
+            self.status = "Ce fond n'est plus dans la bibliothèque".to_string();
+            return;
+        };
+        let removed = self.config.library.remove(index);
+        self.thumbnails.remove(&removed);
+        if self.config.selected.as_ref() == Some(&removed) {
+            self.config.selected = None;
         }
+        self.save_config("Fond supprimé de la bibliothèque (fichier conservé)".to_string());
     }
 
     fn random(&mut self) {
@@ -703,6 +707,8 @@ impl eframe::App for App {
         let mut library_sort = self.library_sort;
         let mut watched_folders_open = self.watched_folders_open;
         let mut folder_to_remove = None;
+        let mut confirm_removal = false;
+        let mut cancel_removal = false;
         let mut visible_paths_without_thumbnails = Vec::new();
         let mut queued_thumbnail_paths = HashSet::new();
 
@@ -1004,6 +1010,38 @@ impl eframe::App for App {
                 });
         }
         self.watched_folders_open = watched_folders_open;
+        if let Some(path) = self.pending_removal.as_ref() {
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("ce fond");
+            let mut confirmation_open = true;
+            egui::Window::new("Confirmer la suppression")
+                .collapsible(false)
+                .resizable(false)
+                .open(&mut confirmation_open)
+                .show(ctx, |ui| {
+                    ui.label(format!("Retirer « {name} » de la bibliothèque ?"));
+                    ui.label("Le fichier original ne sera pas supprimé.");
+                    ui.horizontal(|ui| {
+                        if ui
+                            .button(RichText::new("Supprimer").color(DANGER))
+                            .clicked()
+                        {
+                            confirm_removal = true;
+                        }
+                        if ui.button("Annuler").clicked() {
+                            cancel_removal = true;
+                        }
+                    });
+                });
+            cancel_removal |= !confirmation_open;
+        }
+        if cancel_removal {
+            self.pending_removal = None;
+        } else if confirm_removal && let Some(path) = self.pending_removal.take() {
+            self.remove(&path);
+        }
         self.search_query = search_query;
         self.media_filter = media_filter;
         self.library_sort = library_sort;
@@ -1154,7 +1192,7 @@ impl eframe::App for App {
         }
         match action {
             Some(Action::Apply(path)) => self.apply(path),
-            Some(Action::Remove(path)) => self.remove(&path),
+            Some(Action::Remove(path)) => self.pending_removal = Some(path),
             None => {}
         }
         if want_add {

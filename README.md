@@ -18,6 +18,8 @@ L'option **Pause si une application est en plein écran** met automatiquement le
 
 La bibliothèque permet de rechercher par nom ou chemin, de filtrer par type et de trier par nom ou date d'ajout. **Ajouter → Dossier surveillé…** importe récursivement les médias pris en charge ; les nouveaux fichiers sont détectés en arrière-plan au plus tard au prochain scan (toutes les 30 secondes). La liste des dossiers surveillés se gère depuis le bouton **Dossiers**.
 
+La suppression d'un fond demande confirmation et ne supprime que son entrée dans la bibliothèque ; le fichier original reste sur le disque.
+
 ## Prerequis
 
 - Rust 1.95 ou plus récent
