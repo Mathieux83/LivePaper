@@ -1,17 +1,26 @@
+use std::path::PathBuf;
 use std::ptr;
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use winapi::shared::minwindef::{BOOL, FALSE, LPARAM, TRUE};
 use winapi::shared::windef::{HDC, HMONITOR, HWND, LPRECT, POINT};
 use winapi::um::winuser::{
-    EnumDisplayMonitors, EnumWindows, FindWindowExW, FindWindowW, GWL_EXSTYLE, GetForegroundWindow,
-    GetMonitorInfoW, GetWindowLongW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
-    IsIconic, IsWindowVisible, IsZoomed, LWA_ALPHA, MONITOR_DEFAULTTONEAREST, MONITORINFOEXW,
-    MONITORINFOF_PRIMARY, MonitorFromWindow, SMTO_NORMAL, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE,
-    SWP_NOACTIVATE, SWP_SHOWWINDOW, ScreenToClient, SendMessageTimeoutW, SetForegroundWindow,
-    SetLayeredWindowAttributes, SetWindowLongW, SetWindowPos, ShowWindow, WS_EX_LAYERED,
+    EnumDisplayMonitors, EnumWindows, FindWindowExW, FindWindowW, GWL_EXSTYLE, GetClassNameW,
+    GetForegroundWindow, GetMonitorInfoW, GetWindowLongW, GetWindowRect, GetWindowTextW,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, LWA_ALPHA,
+    MONITOR_DEFAULTTONEAREST, MONITORINFOEXW, MONITORINFOF_PRIMARY, MonitorFromWindow, SMTO_NORMAL,
+    SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_SHOWWINDOW, ScreenToClient,
+    SendMessageTimeoutW, SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongW,
+    SetWindowPos, ShowWindow, WS_EX_LAYERED,
 };
 
+use crate::config::{MpvSettings, WindowBehavior};
+use crate::engine::Engine;
+use crate::tray::TrayUpdate;
+
 pub const APP_WINDOW_TITLE: &str = "LivePaper";
+const BEHAVIOR_POLL_INTERVAL: Duration = Duration::from_secs(1);
 
 pub struct Target {
     pub parent: HWND,
@@ -158,9 +167,20 @@ pub fn foreground_window_state() -> Result<ForegroundWindowState, String> {
         if process_id == std::process::id() {
             return Ok(ForegroundWindowState::Normal);
         }
-        if IsZoomed(hwnd) != 0 {
-            return Ok(ForegroundWindowState::Maximized);
+
+        // Le bureau, la barre des tâches et la vue du bureau couvrent tout
+        // l'écran sans être des applications plein écran.
+        let mut class = [0u16; 64];
+        let class_len = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
+        let class = String::from_utf16_lossy(&class[..class_len]);
+        if matches!(
+            class.as_str(),
+            "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+        ) {
+            return Ok(ForegroundWindowState::Normal);
         }
+
+        let zoomed = IsZoomed(hwnd) != 0;
 
         let mut window_rect = std::mem::zeroed();
         if GetWindowRect(hwnd, &mut window_rect) == 0 {
@@ -197,6 +217,9 @@ pub fn foreground_window_state() -> Result<ForegroundWindowState, String> {
             right: monitor_info.rcMonitor.right,
             bottom: monitor_info.rcMonitor.bottom,
         };
+        if zoomed && !rect_covers_display(window_rect, monitor_rect) {
+            return Ok(ForegroundWindowState::Maximized);
+        }
         Ok(classify_foreground_window(window_rect, monitor_rect, false))
     }
 }
@@ -434,6 +457,163 @@ unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
         }
         TRUE
     }
+}
+
+#[derive(Clone, Debug)]
+pub struct BackgroundSpec {
+    pub media: PathBuf,
+    pub mpv: PathBuf,
+    pub display: Option<String>,
+    pub settings: MpvSettings,
+}
+
+#[derive(Clone, Debug)]
+pub struct BehaviorConfig {
+    pub fullscreen: WindowBehavior,
+    pub maximized: WindowBehavior,
+    pub background: Option<BackgroundSpec>,
+}
+
+impl Default for BehaviorConfig {
+    fn default() -> Self {
+        Self {
+            fullscreen: WindowBehavior::Continue,
+            maximized: WindowBehavior::Continue,
+            background: None,
+        }
+    }
+}
+
+fn behavior_message(state: ForegroundWindowState, behavior: WindowBehavior) -> Option<String> {
+    match behavior {
+        WindowBehavior::Stop => Some(
+            match state {
+                ForegroundWindowState::Fullscreen => "Lecture arrêtée pendant le plein écran",
+                ForegroundWindowState::Maximized => "Lecture arrêtée pendant la maximisation",
+                ForegroundWindowState::Normal => "Lecture arrêtée selon le comportement configuré",
+            }
+            .to_string(),
+        ),
+        WindowBehavior::Pause => Some("Pause automatique selon le comportement configuré".to_string()),
+        WindowBehavior::Continue => None,
+    }
+}
+
+pub fn spawn_behavior_worker(
+    engine: Arc<Mutex<Engine>>,
+    state: Arc<Mutex<BehaviorConfig>>,
+    updates: Sender<TrayUpdate>,
+) {
+    let _ = std::thread::Builder::new()
+        .name("livepaper-window-behavior".to_string())
+        .spawn(move || {
+            let mut stopped_by_behavior = false;
+            loop {
+                std::thread::sleep(BEHAVIOR_POLL_INTERVAL);
+                let (fullscreen, maximized, background) = match state.lock() {
+                    Ok(state) => (state.fullscreen, state.maximized, state.background.clone()),
+                    Err(_) => return,
+                };
+                if fullscreen == WindowBehavior::Continue
+                    && maximized == WindowBehavior::Continue
+                    && !stopped_by_behavior
+                {
+                    continue;
+                }
+                let foreground = match foreground_window_state() {
+                    Ok(foreground) => foreground,
+                    Err(error) => {
+                        let _ = updates.send(TrayUpdate::Status(format!(
+                            "Détection des fenêtres indisponible : {error}"
+                        )));
+                        continue;
+                    }
+                };
+                let behavior = match foreground {
+                    ForegroundWindowState::Fullscreen => fullscreen,
+                    ForegroundWindowState::Maximized => maximized,
+                    ForegroundWindowState::Normal => WindowBehavior::Continue,
+                };
+                let mut message = None;
+
+                if behavior != WindowBehavior::Continue {
+                    match engine.lock() {
+                        Ok(mut engine) => match behavior {
+                            WindowBehavior::Stop => match engine.is_running() {
+                                Ok(true) => match engine.stop_all() {
+                                    Ok(()) => {
+                                        stopped_by_behavior = true;
+                                        message = behavior_message(foreground, behavior);
+                                    }
+                                    Err(error) => {
+                                        message = Some(format!(
+                                            "Arrêt automatique de mpv impossible : {error}"
+                                        ));
+                                    }
+                                },
+                                Ok(false) => {}
+                                Err(error) => message = Some(error),
+                            },
+                            WindowBehavior::Pause => match engine.update_smart_pause(true) {
+                                Ok(Some(true)) => message = behavior_message(foreground, behavior),
+                                Ok(_) => {}
+                                Err(error) => {
+                                    message =
+                                        Some(format!("Pause intelligente impossible : {error}"));
+                                }
+                            },
+                            WindowBehavior::Continue => {}
+                        },
+                        Err(_) => return,
+                    }
+                } else {
+                    if let Ok(mut engine) = engine.lock() {
+                        match engine.update_smart_pause(false) {
+                            Ok(Some(false)) => message = Some("Reprise automatique".to_string()),
+                            Ok(_) => {}
+                            Err(error) => {
+                                message = Some(format!("Reprise automatique impossible : {error}"));
+                            }
+                        }
+                    } else {
+                        return;
+                    }
+                    if stopped_by_behavior {
+                        stopped_by_behavior = false;
+                        match background {
+                            Some(spec) => match engine.lock() {
+                                Ok(mut engine) => match engine.apply(
+                                    &spec.media,
+                                    &spec.mpv,
+                                    spec.display.as_deref(),
+                                    &spec.settings,
+                                ) {
+                                    Ok(()) => {
+                                        message = Some("Fond réappliqué automatiquement".to_string())
+                                    }
+                                    Err(error) => {
+                                        message = Some(format!(
+                                            "Réapplication du fond impossible : {error}"
+                                        ));
+                                    }
+                                },
+                                Err(_) => return,
+                            },
+                            None => {
+                                message = Some(
+                                    "Aucun fond sélectionné à réappliquer après l'arrêt automatique"
+                                        .to_string(),
+                                );
+                            }
+                        }
+                    }
+                }
+
+                if let Some(message) = message {
+                    let _ = updates.send(TrayUpdate::Status(message));
+                }
+            }
+        });
 }
 
 #[cfg(test)]
