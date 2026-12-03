@@ -16,6 +16,8 @@ Le panneau **Réglages mpv** permet d'activer l'audio et son volume, de choisir 
 
 L'option **Pause si une application est en plein écran** met automatiquement le fond en pause quand une autre fenêtre couvre entièrement un écran et reprend la lecture à sa fermeture ou lorsqu'elle quitte le plein écran. Elle respecte une pause manuelle déjà active.
 
+La bibliothèque permet de rechercher par nom ou chemin, de filtrer par type et de trier par nom ou date d'ajout. **Ajouter → Dossier surveillé…** importe récursivement les médias pris en charge ; les nouveaux fichiers sont détectés en arrière-plan au plus tard au prochain scan (toutes les 30 secondes). La liste des dossiers surveillés se gère depuis le bouton **Dossiers**.
+
 ## Prerequis
 
 - Rust 1.95 ou plus récent

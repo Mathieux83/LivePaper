@@ -8,10 +8,10 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 
 ## État actuel
 
-- **Dernière mise à jour** : 2026-12-03 (P2-07 terminé)
-- **Compile** : `fmt`, `clippy -D warnings`, `build` et 34 tests passent
-- **Testé sous Windows** : filtre FPS testé avec mpv ; géométrie plein écran testée, comportement GUI/mpv non vérifié visuellement
-- **Fonctionnel** : GUI, CLI, bibliothèque, miniatures asynchrones et cache local, drag & drop, pause / reprise via IPC mpv, pause intelligente plein écran, tray, démarrage Windows, cible d'écran, rotation automatique et réglages mpv
+- **Dernière mise à jour** : 2026-12-03 (P2-09 terminé)
+- **Compile** : `fmt`, `clippy -D warnings`, `build` et 37 tests passent
+- **Testé sous Windows** : filtre FPS testé avec mpv ; géométrie plein écran testée, cycle pause et UI de bibliothèque non vérifiés visuellement
+- **Fonctionnel** : GUI, CLI, bibliothèque avec recherche/filtres/tri et dossiers surveillés, miniatures asynchrones et cache local, drag & drop, pause / reprise via IPC mpv, pause intelligente plein écran, tray, démarrage Windows, cible d'écran, rotation automatique et réglages mpv
 - **Régression connue** : aucune pour P0-01
 - **Bug CLI** : P0-05 corrigé (binaire console natif, sortie CLI flushée)
 
@@ -59,13 +59,14 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 - [x] **P2-05 — Rotation automatique** : défilement séquentiel réglable de 1 à 1 440 minutes, suspendu en pause et actif fenêtre masquée ; logique testée, cycle GUI/mpv non vérifié visuellement.
 - [x] **P2-06 — Panneau de réglages** : audio / volume, mode d'ajustement, limite FPS 10–120, chemin de mpv et décodage matériel ; 32 tests, contrôles Rust et filtre testé avec mpv, UI non vérifiée visuellement.
 - [x] **P2-07 — Pause intelligente** : pause sur application couvrant tout un écran, reprise seulement si LivePaper a déclenché la pause ; 34 tests et contrôles Rust passent, cycle mpv non vérifié visuellement.
-- [ ] **P2-08 — Recherche, filtre et tri** dans la bibliothèque ; dossiers surveillés.
-- [ ] **P2-09 — Ajout de dossiers depuis l'UI** (aujourd'hui seule la CLI accepte un dossier).
+- [x] **P2-08 — Recherche, filtre et tri** par nom/chemin et type de média ; scan récursif des dossiers surveillés en arrière-plan toutes les 30 secondes ; 37 tests et contrôles Rust passent, UI non vérifiée visuellement.
+- [x] **P2-09 — Ajout de dossiers depuis l'UI** : import récursif non bloquant et gestion de la liste des dossiers surveillés ; 37 tests et contrôles Rust passent, UI non vérifiée visuellement.
 - [ ] **P2-10 — Confirmation / annulation** avant la suppression d'un fond de la bibliothèque.
 - [ ] **P2-11 — Raccourcis clavier** pour les actions principales.
 
 ## P3 — Finition
 
+- [ ] **P3-00 - OPTIMISATION** chercher et trouver tout les points de faiblesse memory et cpu pour mpv et pour livepaper.exe, les corriger et optimiser le code au maximum pour un usage ultra légé du CPU et de la RAM, l'optimisation doit etre poussé a son maximum. Optimisation de l'usage du GPU et de la VRAM, Decode et autre en fonctione de ce qui est utilisé.
 - [ ] **P3-01 — README à jour** : nom, captures d'écran, installation de mpv, exemples CLI, dépannage. Corriger la mention « native-windows-gui » (le projet utilise egui).
 - [ ] **P3-02 — Supprimer ou régénérer `Structure.md`** (contient un chemin local personnel) ; ajouter `.gitignore` utile.
 - [ ] **P3-03 — Icône d'application** et métadonnées de l'exécutable Windows (`winres` / `embed-resource`).

@@ -72,6 +72,7 @@ pub struct Config {
     pub display: Option<String>,
     pub rotation_interval_minutes: Option<u32>,
     pub pause_on_fullscreen: bool,
+    pub watched_folders: Vec<PathBuf>,
     pub mpv_settings: MpvSettings,
 }
 
@@ -202,6 +203,7 @@ mod tests {
         assert!(config.display.is_none());
         assert!(config.rotation_interval_minutes.is_none());
         assert!(!config.pause_on_fullscreen);
+        assert!(config.watched_folders.is_empty());
         assert_eq!(config.mpv_settings, MpvSettings::default());
     }
 
@@ -214,6 +216,7 @@ mod tests {
         assert!(defaults.display.is_none());
         assert!(defaults.rotation_interval_minutes.is_none());
         assert!(!defaults.pause_on_fullscreen);
+        assert!(defaults.watched_folders.is_empty());
         assert_eq!(defaults.mpv_settings, MpvSettings::default());
 
         let config = Config {
@@ -223,6 +226,7 @@ mod tests {
             display: Some(r"\\.\DISPLAY2".to_string()),
             rotation_interval_minutes: Some(10),
             pause_on_fullscreen: true,
+            watched_folders: vec![PathBuf::from(r"C:\Wallpapers")],
             mpv_settings: MpvSettings {
                 audio_enabled: true,
                 volume: 45,
@@ -243,6 +247,7 @@ mod tests {
             config.rotation_interval_minutes
         );
         assert_eq!(deserialized.pause_on_fullscreen, config.pause_on_fullscreen);
+        assert_eq!(deserialized.watched_folders, config.watched_folders);
         assert_eq!(deserialized.mpv_settings, config.mpv_settings);
     }
 

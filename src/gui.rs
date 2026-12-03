@@ -1,5 +1,6 @@
 use crate::config::{Config, FitMode, MAX_FPS_LIMIT, MIN_FPS_LIMIT, MpvSettings};
 use crate::engine::Engine;
+use crate::library::{self, FolderScanResult, LibrarySort, MediaFilter};
 use crate::media::{self, EXTENSIONS};
 use crate::thumbnail::{self, ThumbnailRequest, ThumbnailResult};
 use crate::tray::{TrayController, TrayUpdate};
@@ -27,8 +28,8 @@ const MAX_ROTATION_INTERVAL_MINUTES: u32 = 1440;
 const SMART_PAUSE_POLL_INTERVAL: Duration = Duration::from_secs(1);
 
 enum Action {
-    Apply(usize),
-    Remove(usize),
+    Apply(PathBuf),
+    Remove(PathBuf),
 }
 
 enum ThumbnailState {
@@ -46,9 +47,15 @@ struct App {
     thumbnails: HashMap<PathBuf, ThumbnailState>,
     thumbnail_requests: Sender<ThumbnailRequest>,
     thumbnail_results: Receiver<ThumbnailResult>,
+    watch_folder_requests: Option<Sender<Vec<PathBuf>>>,
+    watch_results: Receiver<FolderScanResult>,
     displays: Vec<crate::workerw::DisplayInfo>,
     next_rotation_at: Option<Instant>,
     next_smart_pause_check: Instant,
+    search_query: String,
+    media_filter: MediaFilter,
+    library_sort: LibrarySort,
+    watched_folders_open: bool,
     start_with_windows: bool,
     settings_open: bool,
     tray: Option<TrayController>,
@@ -104,7 +111,7 @@ impl App {
                 if let Some(index) =
                     next_library_index(&self.config.library, self.config.selected.as_ref())
                 {
-                    self.apply(index);
+                    self.apply_index(index);
                 } else {
                     self.status =
                         "La rotation automatique nécessite au moins deux fonds".to_string();
@@ -155,7 +162,7 @@ impl App {
             .and_then(|mut engine| engine.is_running())
         {
             Ok(false) => match self.selected_index() {
-                Some(i) => self.apply(i),
+                Some(i) => self.apply_index(i),
                 None => self.status = "Bibliothèque vide".to_string(),
             },
             Ok(true) => match self.lock_engine().and_then(|mut engine| {
@@ -261,6 +268,19 @@ impl App {
         {
             status = format!("{status} — Chargement des miniatures impossible : {err}");
         }
+        let (watch_folder_requests, watch_results) = match library::start_folder_watcher() {
+            Ok((requests, results)) => {
+                if requests.send(config.watched_folders.clone()).is_err() {
+                    status = format!("{status} — Surveillance des dossiers indisponible");
+                }
+                (Some(requests), results)
+            }
+            Err(error) => {
+                status = format!("{status} — Surveillance des dossiers indisponible : {error}");
+                let (_sender, results) = mpsc::channel();
+                (None, results)
+            }
+        };
         let engine = Arc::new(Mutex::new(engine));
         let exit_requested = Arc::new(AtomicBool::new(false));
         let (tray_update_sender, tray_updates) = mpsc::channel();
@@ -285,9 +305,15 @@ impl App {
             thumbnails: HashMap::new(),
             thumbnail_requests,
             thumbnail_results,
+            watch_folder_requests,
+            watch_results,
             displays,
             next_rotation_at,
             next_smart_pause_check: Instant::now(),
+            search_query: String::new(),
+            media_filter: MediaFilter::All,
+            library_sort: LibrarySort::NameAscending,
+            watched_folders_open: false,
             start_with_windows,
             settings_open: false,
             tray,
@@ -344,6 +370,11 @@ impl App {
     }
 
     fn add_paths(&mut self, paths: Vec<PathBuf>) {
+        let added = self.insert_paths(paths);
+        self.save_config(format!("{added} fichier(s) ajouté(s)"));
+    }
+
+    fn insert_paths(&mut self, paths: Vec<PathBuf>) -> usize {
         let mut added = 0;
         for path in paths {
             if media::is_media(&path) && !self.config.library.contains(&path) {
@@ -351,7 +382,60 @@ impl App {
                 added += 1;
             }
         }
-        self.save_config(format!("{added} fichier(s) ajouté(s)"));
+        added
+    }
+
+    fn poll_watched_folders(&mut self) {
+        while let Ok(scan) = self.watch_results.try_recv() {
+            if !self.config.watched_folders.contains(&scan.folder) {
+                continue;
+            }
+            match scan.result {
+                Ok(paths) => {
+                    let added = self.insert_paths(paths);
+                    if added > 0 {
+                        self.save_config(format!(
+                            "{added} nouveau(x) média(s) ajouté(s) depuis {}",
+                            scan.folder.display()
+                        ));
+                    }
+                }
+                Err(error) => self.status = error,
+            }
+        }
+    }
+
+    fn add_watched_folder(&mut self, folder: PathBuf) {
+        if self.config.watched_folders.contains(&folder) {
+            self.status = "Ce dossier est déjà surveillé".to_string();
+            return;
+        }
+        self.config.watched_folders.push(folder.clone());
+        self.save_config(format!(
+            "Dossier ajouté à la surveillance : {}",
+            folder.display()
+        ));
+        self.refresh_watched_folders();
+    }
+
+    fn remove_watched_folder(&mut self, folder: &PathBuf) {
+        let previous_count = self.config.watched_folders.len();
+        self.config.watched_folders.retain(|path| path != folder);
+        if self.config.watched_folders.len() == previous_count {
+            return;
+        }
+        self.save_config("Dossier retiré de la surveillance".to_string());
+        self.refresh_watched_folders();
+    }
+
+    fn refresh_watched_folders(&mut self) {
+        let Some(requests) = &self.watch_folder_requests else {
+            self.status = "La surveillance des dossiers n'est pas disponible".to_string();
+            return;
+        };
+        if requests.send(self.config.watched_folders.clone()).is_err() {
+            self.status = "La surveillance des dossiers n'est plus disponible".to_string();
+        }
     }
 
     fn save_config(&mut self, success_status: String) {
@@ -368,6 +452,15 @@ impl App {
             .pick_files()
         {
             self.add_paths(files);
+        }
+    }
+
+    fn pick_folder(&mut self) {
+        if let Some(folder) = rfd::FileDialog::new()
+            .set_title("Choisir un dossier de médias à surveiller")
+            .pick_folder()
+        {
+            self.add_watched_folder(folder);
         }
     }
 
@@ -412,10 +505,12 @@ impl App {
         }
     }
 
-    fn apply(&mut self, index: usize) {
-        let Some(path) = self.config.library.get(index).cloned() else {
+    fn apply(&mut self, path: PathBuf) {
+        if !self.config.library.contains(&path) {
+            self.status = "Ce fond n'est plus dans la bibliothèque".to_string();
             return;
-        };
+        }
+
         let mpv_path = self.config.mpv_path();
         let settings = self.config.mpv_settings.clone();
         match self.lock_engine().and_then(|mut engine| {
@@ -432,8 +527,15 @@ impl App {
         }
     }
 
-    fn remove(&mut self, index: usize) {
-        if index < self.config.library.len() {
+    fn apply_index(&mut self, index: usize) {
+        let Some(path) = self.config.library.get(index).cloned() else {
+            return;
+        };
+        self.apply(path);
+    }
+
+    fn remove(&mut self, path: &PathBuf) {
+        if let Some(index) = self.config.library.iter().position(|item| item == path) {
             let removed = self.config.library.remove(index);
             self.thumbnails.remove(&removed);
             if self.config.selected.as_ref() == Some(&removed) {
@@ -450,7 +552,7 @@ impl App {
             return;
         }
         let index = rand::rng().random_range(0..len);
-        self.apply(index);
+        self.apply_index(index);
     }
 
     fn stop(&mut self) {
@@ -543,6 +645,7 @@ impl eframe::App for App {
             self.poll_rotation();
             self.poll_smart_pause(ctx);
         }
+        self.poll_watched_folders();
         if self.window_hidden && !self.exit_requested.load(Ordering::Acquire) {
             ctx.request_repaint_after(Duration::from_millis(250));
             return;
@@ -566,9 +669,16 @@ impl eframe::App for App {
                 (true, false)
             }
         };
+        let visible_items = library::filtered_library(
+            &self.config.library,
+            &self.search_query,
+            self.media_filter,
+            self.library_sort,
+        );
         let mut want_toggle = false;
         let mut action: Option<Action> = None;
         let mut want_add = false;
+        let mut want_add_folder = false;
         let mut want_choose_mpv = false;
         let mut want_random = false;
         let mut want_stop = false;
@@ -588,6 +698,11 @@ impl eframe::App for App {
         let mut settings_open = self.settings_open;
         let mut settings_draft = self.settings_draft.clone();
         let mut apply_mpv_settings = false;
+        let mut search_query = self.search_query.clone();
+        let mut media_filter = self.media_filter;
+        let mut library_sort = self.library_sort;
+        let mut watched_folders_open = self.watched_folders_open;
+        let mut folder_to_remove = None;
         let mut visible_paths_without_thumbnails = Vec::new();
         let mut queued_thumbnail_paths = HashSet::new();
 
@@ -599,8 +714,9 @@ impl eframe::App for App {
                         ui.label(RichText::new("LivePaper").size(26.0).strong());
                         ui.label(
                             RichText::new(format!(
-                                "{} fond(s) dans la bibliothèque",
-                                self.config.library.len()
+                                "{} fond(s) affiché(s) sur {}",
+                                visible_items.len(),
+                                self.config.library.len(),
                             ))
                             .color(MUTED),
                         );
@@ -614,39 +730,39 @@ impl eframe::App for App {
                             .changed();
                     });
                 });
-                egui::ComboBox::from_label("Écran cible")
-                    .selected_text(
-                        selected_display
-                            .as_deref()
-                            .and_then(|device| {
-                                self.displays
-                                    .iter()
-                                    .find(|display| display.device.eq_ignore_ascii_case(device))
-                            })
-                            .map(crate::workerw::DisplayInfo::label)
-                            .unwrap_or_else(|| {
-                                if selected_display.is_some() {
-                                    "Écran indisponible".to_string()
-                                } else {
-                                    "Tous les écrans".to_string()
-                                }
-                            }),
-                    )
-                    .show_ui(ui, |ui| {
-                        display_changed |= ui
-                            .selectable_value(&mut selected_display, None, "Tous les écrans")
-                            .changed();
-                        for display in &self.displays {
-                            display_changed |= ui
-                                .selectable_value(
-                                    &mut selected_display,
-                                    Some(display.device.clone()),
-                                    display.label(),
-                                )
-                                .changed();
-                        }
-                    });
                 ui.horizontal(|ui| {
+                    egui::ComboBox::from_label("Écran cible")
+                        .selected_text(
+                            selected_display
+                                .as_deref()
+                                .and_then(|device| {
+                                    self.displays
+                                        .iter()
+                                        .find(|display| display.device.eq_ignore_ascii_case(device))
+                                })
+                                .map(crate::workerw::DisplayInfo::label)
+                                .unwrap_or_else(|| {
+                                    if selected_display.is_some() {
+                                        "Écran indisponible".to_string()
+                                    } else {
+                                        "Tous les écrans".to_string()
+                                    }
+                                }),
+                        )
+                        .show_ui(ui, |ui| {
+                            display_changed |= ui
+                                .selectable_value(&mut selected_display, None, "Tous les écrans")
+                                .changed();
+                            for display in &self.displays {
+                                display_changed |= ui
+                                    .selectable_value(
+                                        &mut selected_display,
+                                        Some(display.device.clone()),
+                                        display.label(),
+                                    )
+                                    .changed();
+                            }
+                        });
                     rotation_changed |= ui
                         .checkbox(&mut rotation_enabled, "Rotation automatique")
                         .changed();
@@ -669,6 +785,57 @@ impl eframe::App for App {
                         "Met en pause LivePaper lorsqu'une autre fenêtre couvre tout un écran.",
                     )
                     .changed();
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut search_query)
+                            .desired_width(160.0)
+                            .hint_text("Rechercher un fond"),
+                    );
+                    egui::ComboBox::from_id_salt("library-media-filter")
+                        .selected_text(media_filter.label())
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut media_filter,
+                                MediaFilter::All,
+                                MediaFilter::All.label(),
+                            );
+                            ui.selectable_value(
+                                &mut media_filter,
+                                MediaFilter::Videos,
+                                MediaFilter::Videos.label(),
+                            );
+                            ui.selectable_value(
+                                &mut media_filter,
+                                MediaFilter::Images,
+                                MediaFilter::Images.label(),
+                            );
+                        });
+                    egui::ComboBox::from_id_salt("library-sort")
+                        .selected_text(library_sort.label())
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut library_sort,
+                                LibrarySort::NameAscending,
+                                LibrarySort::NameAscending.label(),
+                            );
+                            ui.selectable_value(
+                                &mut library_sort,
+                                LibrarySort::NameDescending,
+                                LibrarySort::NameDescending.label(),
+                            );
+                            ui.selectable_value(
+                                &mut library_sort,
+                                LibrarySort::RecentlyAdded,
+                                LibrarySort::RecentlyAdded.label(),
+                            );
+                        });
+                    if ui
+                        .button(format!("Dossiers ({})", self.config.watched_folders.len()))
+                        .clicked()
+                    {
+                        watched_folders_open = true;
+                    }
+                });
                 if let Some(err) = &self.mpv_error {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(err).color(DANGER));
@@ -686,18 +853,22 @@ impl eframe::App for App {
                     .max_height(list_height)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        if self.config.library.is_empty() {
+                        if visible_items.is_empty() {
                             ui.add_space(40.0);
                             ui.vertical_centered(|ui| {
                                 ui.label(
-                                    RichText::new("Glisse des vidéos ou des images ici")
-                                        .size(16.0)
-                                        .color(MUTED),
+                                    RichText::new(if self.config.library.is_empty() {
+                                        "Glisse des vidéos ou des images ici"
+                                    } else {
+                                        "Aucun fond ne correspond à la recherche ou au filtre"
+                                    })
+                                    .size(16.0)
+                                    .color(MUTED),
                                 );
                             });
                         }
 
-                        for (i, path) in self.config.library.iter().enumerate() {
+                        for (_, path) in &visible_items {
                             let active = running && self.config.selected.as_ref() == Some(path);
                             let stroke = if active {
                                 Stroke::new(1.5_f32, ACCENT)
@@ -739,7 +910,7 @@ impl eframe::App for App {
                                                     RichText::new("Supprimer").color(DANGER),
                                                 );
                                                 if ui.add(remove).clicked() {
-                                                    action = Some(Action::Remove(i));
+                                                    action = Some(Action::Remove(path.clone()));
                                                 }
                                                 let label =
                                                     if active { "Actif" } else { "Appliquer" };
@@ -747,7 +918,7 @@ impl eframe::App for App {
                                                     .add_enabled(!active, egui::Button::new(label))
                                                     .clicked()
                                                 {
-                                                    action = Some(Action::Apply(i));
+                                                    action = Some(Action::Apply(path.clone()));
                                                 }
                                             },
                                         );
@@ -764,17 +935,22 @@ impl eframe::App for App {
 
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    let add = egui::Button::new(
+                    ui.menu_button(
                         RichText::new("+  Ajouter")
                             .size(15.0)
                             .color(Color32::WHITE)
                             .strong(),
-                    )
-                    .fill(ACCENT)
-                    .min_size(vec2(140.0, 42.0));
-                    if ui.add(add).clicked() {
-                        want_add = true;
-                    }
+                        |ui| {
+                            if ui.button("Fichiers…").clicked() {
+                                want_add = true;
+                                ui.close();
+                            }
+                            if ui.button("Dossier surveillé…").clicked() {
+                                want_add_folder = true;
+                                ui.close();
+                            }
+                        },
+                    );
                     let toggle_label = if !running {
                         "Lecture"
                     } else if paused {
@@ -808,6 +984,29 @@ impl eframe::App for App {
                     });
                 });
             });
+
+        if watched_folders_open {
+            egui::Window::new("Dossiers surveillés")
+                .open(&mut watched_folders_open)
+                .resizable(true)
+                .show(ctx, |ui| {
+                    if self.config.watched_folders.is_empty() {
+                        ui.label("Aucun dossier surveillé.");
+                    }
+                    for folder in &self.config.watched_folders {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(folder.display().to_string());
+                            if ui.button("Retirer").clicked() {
+                                folder_to_remove = Some(folder.clone());
+                            }
+                        });
+                    }
+                });
+        }
+        self.watched_folders_open = watched_folders_open;
+        self.search_query = search_query;
+        self.media_filter = media_filter;
+        self.library_sort = library_sort;
 
         if settings_open {
             egui::Window::new("Réglages mpv")
@@ -886,6 +1085,9 @@ impl eframe::App for App {
                 });
         }
         self.settings_open = settings_open;
+        if let Some(folder) = folder_to_remove {
+            self.remove_watched_folder(&folder);
+        }
 
         if autostart_changed {
             match crate::autostart::set_enabled(start_with_windows) {
@@ -908,7 +1110,7 @@ impl eframe::App for App {
             match self.config.mpv_settings.validate() {
                 Err(error) => self.status = error,
                 Ok(()) if running => match self.selected_index() {
-                    Some(index) => self.apply(index),
+                    Some(index) => self.apply_index(index),
                     None => self.save_config("Réglages mpv enregistrés".to_string()),
                 },
                 Ok(()) => self.save_config("Réglages mpv enregistrés".to_string()),
@@ -918,7 +1120,7 @@ impl eframe::App for App {
             self.config.display = selected_display;
             if running {
                 if let Some(index) = self.selected_index() {
-                    self.apply(index);
+                    self.apply_index(index);
                 } else {
                     self.save_config("Écran cible enregistré".to_string());
                 }
@@ -951,12 +1153,15 @@ impl eframe::App for App {
             self.request_thumbnail(path);
         }
         match action {
-            Some(Action::Apply(i)) => self.apply(i),
-            Some(Action::Remove(i)) => self.remove(i),
+            Some(Action::Apply(path)) => self.apply(path),
+            Some(Action::Remove(path)) => self.remove(&path),
             None => {}
         }
         if want_add {
             self.pick_files();
+        }
+        if want_add_folder {
+            self.pick_folder();
         }
         if want_choose_mpv {
             self.choose_mpv();

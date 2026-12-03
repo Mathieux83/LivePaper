@@ -2,6 +2,7 @@ mod autostart;
 mod config;
 mod engine;
 mod gui;
+mod library;
 mod media;
 mod theme;
 mod thumbnail;
@@ -11,7 +12,6 @@ mod workerw;
 use clap::Parser;
 use config::Config;
 use engine::Engine;
-use media::is_media;
 use rand::seq::IndexedRandom;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -56,35 +56,6 @@ fn free_console_for_gui() {
 #[cfg(not(windows))]
 fn attach_parent_console() {}
 
-fn collect(path: &std::path::Path) -> Vec<PathBuf> {
-    if path.is_file() {
-        return if is_media(path) {
-            vec![path.to_path_buf()]
-        } else {
-            vec![]
-        };
-    }
-    if path.is_dir() {
-        return walkdir(path);
-    }
-    vec![]
-}
-
-fn walkdir(dir: &std::path::Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                out.extend(walkdir(&path));
-            } else if is_media(&path) {
-                out.push(path);
-            }
-        }
-    }
-    out
-}
-
 fn resolve_target(cfg: &Config, value: &str) -> Option<PathBuf> {
     if let Ok(index) = value.parse::<usize>()
         && index >= 1
@@ -114,7 +85,17 @@ fn run_cli(args: Args) -> i32 {
     if !args.add.is_empty() {
         let mut added = 0;
         for item in &args.add {
-            for path in collect(item) {
+            let paths = match library::collect_media(item) {
+                Ok(paths) => paths,
+                Err(error) => {
+                    eprintln!(
+                        "Erreur : Impossible d'analyser {} : {error}",
+                        item.display()
+                    );
+                    return 1;
+                }
+            };
+            for path in paths {
                 if !cfg.library.contains(&path) {
                     cfg.library.push(path);
                     added += 1;
@@ -200,8 +181,9 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::{collect, resolve_target};
+    use super::resolve_target;
     use crate::config::Config;
+    use crate::library::collect_media;
     use std::fs;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -227,10 +209,17 @@ mod tests {
         fs::write(&image, []).expect("create image fixture");
         fs::write(&ignored, []).expect("create ignored fixture");
 
-        assert_eq!(collect(&video), vec![video.clone()]);
-        assert!(collect(&ignored).is_empty());
+        assert_eq!(
+            collect_media(&video).expect("collect video"),
+            vec![video.clone()]
+        );
+        assert!(
+            collect_media(&ignored)
+                .expect("collect unsupported")
+                .is_empty()
+        );
 
-        let mut actual = collect(&root);
+        let mut actual = collect_media(&root).expect("collect directory");
         actual.sort();
         let mut expected = vec![video, image];
         expected.sort();
