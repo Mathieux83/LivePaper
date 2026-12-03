@@ -1,14 +1,16 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod config;
 mod engine;
 mod gui;
+mod media;
 mod workerw;
 
 use clap::Parser;
 use config::Config;
 use engine::Engine;
+use media::is_media;
 use rand::seq::IndexedRandom;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::process::ExitCode;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -37,49 +39,20 @@ struct Args {
 }
 
 #[cfg(windows)]
-fn attach_parent_console() {
-    use std::fs::OpenOptions;
-    use std::os::windows::io::IntoRawHandle;
-    use winapi::um::processenv::SetStdHandle;
-    use winapi::um::winbase::{STD_ERROR_HANDLE, STD_OUTPUT_HANDLE};
-    use winapi::um::wincon::{ATTACH_PARENT_PROCESS, AttachConsole};
+fn free_console_for_gui() {
+    use winapi::um::wincon::FreeConsole;
 
+    // SAFETY: FreeConsole détache uniquement la console actuellement associée
+    // à ce processus avant l'affichage de l'interface graphique.
     unsafe {
-        if AttachConsole(ATTACH_PARENT_PROCESS) == 0 {
-            return;
-        }
-        if let Ok(out) = OpenOptions::new().write(true).open("CONOUT$") {
-            let handle = out.into_raw_handle();
-            SetStdHandle(STD_OUTPUT_HANDLE, handle as _);
-            SetStdHandle(STD_ERROR_HANDLE, handle as _);
-        }
+        let _ = FreeConsole();
     }
 }
 
-fn is_media(path: &Path) -> bool {
-    matches!(
-        path.extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.to_ascii_lowercase())
-            .as_deref(),
-        Some(
-            "mp4"
-                | "webm"
-                | "mkv"
-                | "mov"
-                | "avi"
-                | "m4v"
-                | "jpg"
-                | "jpeg"
-                | "png"
-                | "webp"
-                | "bmp"
-                | "gif"
-        )
-    )
-}
+#[cfg(not(windows))]
+fn attach_parent_console() {}
 
-fn collect(path: &Path) -> Vec<PathBuf> {
+fn collect(path: &std::path::Path) -> Vec<PathBuf> {
     if path.is_file() {
         return if is_media(path) {
             vec![path.to_path_buf()]
@@ -93,7 +66,7 @@ fn collect(path: &Path) -> Vec<PathBuf> {
     vec![]
 }
 
-fn walkdir(dir: &Path) -> Vec<PathBuf> {
+fn walkdir(dir: &std::path::Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.flatten() {
@@ -109,10 +82,11 @@ fn walkdir(dir: &Path) -> Vec<PathBuf> {
 }
 
 fn resolve_target(cfg: &Config, value: &str) -> Option<PathBuf> {
-    if let Ok(index) = value.parse::<usize>() {
-        if index >= 1 && index <= cfg.library.len() {
-            return Some(cfg.library[index - 1].clone());
-        }
+    if let Ok(index) = value.parse::<usize>()
+        && index >= 1
+        && index <= cfg.library.len()
+    {
+        return Some(cfg.library[index - 1].clone());
     }
     let direct = PathBuf::from(value);
     if direct.exists() {
@@ -125,8 +99,13 @@ fn resolve_target(cfg: &Config, value: &str) -> Option<PathBuf> {
 }
 
 fn run_cli(args: Args) -> i32 {
-    attach_parent_console();
-    let mut cfg = Config::load();
+    let mut cfg = match Config::load() {
+        Ok(config) => config,
+        Err(err) => {
+            eprintln!("Erreur : Impossible de lire la configuration : {err}");
+            return 1;
+        }
+    };
 
     if !args.add.is_empty() {
         let mut added = 0;
@@ -138,7 +117,10 @@ fn run_cli(args: Args) -> i32 {
                 }
             }
         }
-        let _ = cfg.save();
+        if let Err(err) = cfg.save() {
+            eprintln!("Erreur : Impossible de sauvegarder la configuration : {err}");
+            return 1;
+        }
         println!("{added} fichier(s) ajoute(s).");
     }
 
@@ -163,20 +145,32 @@ fn run_cli(args: Args) -> i32 {
             eprintln!("Erreur : {err}");
             return 1;
         }
+        if let Err(err) = engine.detach() {
+            eprintln!("Erreur : {err}");
+            return 1;
+        }
         cfg.selected = Some(path.clone());
-        let _ = cfg.save();
+        if let Err(err) = cfg.save() {
+            eprintln!("Erreur : Impossible de sauvegarder la configuration : {err}");
+            return 1;
+        }
         println!("Applique : {}", path.display());
     }
 
     if args.stop {
-        Engine::default().stop_running();
-        println!("Arrete.");
+        match Engine::stop_running() {
+            Ok(()) => println!("Arrete."),
+            Err(err) => {
+                eprintln!("Erreur : {err}");
+                return 1;
+            }
+        }
     }
 
     0
 }
 
-fn main() {
+fn main() -> ExitCode {
     let args = Args::parse();
     let has_action = !args.add.is_empty()
         || args.list
@@ -188,9 +182,80 @@ fn main() {
     let code = if has_action {
         run_cli(args)
     } else {
+        #[cfg(windows)]
+        free_console_for_gui();
         gui::run();
         0
     };
 
-    std::process::exit(code);
+    use std::io::Write;
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
+    ExitCode::from(code as u8)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{collect, resolve_target};
+    use crate::config::Config;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn temp_dir(label: &str) -> PathBuf {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        std::env::temp_dir().join(format!(
+            "livepaper-{label}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ))
+    }
+
+    #[test]
+    fn collect_accepts_supported_files_and_recurses_into_directories() {
+        let root = temp_dir("collect");
+        let nested = root.join("nested");
+        fs::create_dir_all(&nested).expect("create nested directory");
+        let video = root.join("clip.MP4");
+        let image = nested.join("image.bmp");
+        let ignored = nested.join("notes.txt");
+        fs::write(&video, []).expect("create video fixture");
+        fs::write(&image, []).expect("create image fixture");
+        fs::write(&ignored, []).expect("create ignored fixture");
+
+        assert_eq!(collect(&video), vec![video.clone()]);
+        assert!(collect(&ignored).is_empty());
+
+        let mut actual = collect(&root);
+        actual.sort();
+        let mut expected = vec![video, image];
+        expected.sort();
+        assert_eq!(actual, expected);
+
+        fs::remove_dir_all(root).expect("remove test directory");
+    }
+
+    #[test]
+    fn resolve_target_accepts_one_based_indices_names_and_existing_paths() {
+        let root = temp_dir("resolve");
+        fs::create_dir_all(&root).expect("create test directory");
+        let direct = root.join("direct.mp4");
+        fs::write(&direct, []).expect("create direct target");
+        let first = PathBuf::from(r"library\first.jpg");
+        let second = PathBuf::from(r"library\second.mp4");
+        let config = Config {
+            library: vec![first.clone(), second.clone()],
+            ..Config::default()
+        };
+
+        assert_eq!(resolve_target(&config, "1"), Some(first));
+        assert_eq!(resolve_target(&config, "second.mp4"), Some(second));
+        assert_eq!(
+            resolve_target(&config, direct.to_str().expect("direct path is Unicode")),
+            Some(direct)
+        );
+        assert_eq!(resolve_target(&config, "0"), None);
+
+        fs::remove_dir_all(root).expect("remove test directory");
+    }
 }

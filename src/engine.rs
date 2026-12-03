@@ -1,24 +1,48 @@
-use std::fs::OpenOptions;
-use std::io::Write;
+use std::fs::{File, OpenOptions};
+use std::io::{BufRead, BufReader, Write};
 use std::os::windows::process::CommandExt;
 use std::path::Path;
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use winapi::shared::minwindef::FALSE;
+use winapi::shared::ntdef::HANDLE;
+use winapi::um::handleapi::CloseHandle;
+use winapi::um::processthreadsapi::{OpenProcess, TerminateProcess};
+use winapi::um::synchapi::WaitForSingleObject;
+use winapi::um::winbase::INFINITE;
+use winapi::um::winnt::{PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, SYNCHRONIZE};
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
-const PIPE: &str = r"\\.\pipe\livepaper-mpv";
+const DETACHED_PROCESS: u32 = 0x00000008;
+const ERROR_NOT_SUPPORTED: i32 = 50;
+const ERROR_INVALID_PARAMETER: i32 = 87;
+const LEGACY_PIPE: &str = r"\\.\pipe\livepaper-mpv";
+const PIPE_PREFIX: &str = r"\\.\pipe\livepaper-mpv-";
+static NEXT_PIPE_ID: AtomicUsize = AtomicUsize::new(0);
 
-#[derive(Default)]
 pub struct Engine {
     child: Option<Child>,
     paused: bool,
+    pipe_id: String,
+}
+
+impl Default for Engine {
+    fn default() -> Self {
+        Self {
+            child: None,
+            paused: false,
+            pipe_id: format!(
+                "{}-{}",
+                std::process::id(),
+                NEXT_PIPE_ID.fetch_add(1, Ordering::Relaxed)
+            ),
+        }
+    }
 }
 
 impl Engine {
-    pub fn apply(&mut self, media: &Path, mpv: &Path) -> Result<(), String> {
-        if !media.exists() {
-            return Err(format!("Fichier introuvable : {}", media.display()));
-        }
-        if !mpv.exists() {
+    pub fn validate_mpv(mpv: &Path) -> Result<(), String> {
+        if !mpv.is_file() {
             return Err(format!("mpv.exe introuvable : {}", mpv.display()));
         }
         let name = mpv
@@ -29,45 +53,63 @@ impl Engine {
         if name.contains("mpvnet") || name.contains("mpv.net") {
             return Err("mpv.net n'est pas compatible : utilise le mpv.exe officiel".to_string());
         }
+        Ok(())
+    }
 
-        self.stop();
+    pub fn apply(&mut self, media: &Path, mpv: &Path) -> Result<(), String> {
+        if !media.exists() {
+            return Err(format!("Fichier introuvable : {}", media.display()));
+        }
+        Self::validate_mpv(mpv)?;
+
+        self.stop_all()?;
         let target = crate::workerw::find_target()
             .ok_or_else(|| "Impossible de trouver le bureau (Progman)".to_string())?;
 
-        let child = Command::new(mpv)
-            .arg(format!("--wid={}", target.parent as usize))
-            .arg(format!("--input-ipc-server={PIPE}"))
-            .args([
-                "--no-config",
-                "--no-audio",
-                "--no-osc",
-                "--no-osd-bar",
-                "--no-input-default-bindings",
-                "--loop-playlist=inf",
-                "--image-display-duration=inf",
-                "--hwdec=auto-safe",
-                "--vo=gpu-next",
-                "--really-quiet",
-            ])
-            .arg(media)
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-            .map_err(|e| format!("Lancement de mpv impossible : {e}"))?;
+        let args = mpv_args(media, target.parent as usize, &pipe_path(&self.pipe_id));
+        let spawn_mpv = |flags| {
+            let mut command = Command::new(mpv);
+            command
+                .args(&args)
+                .arg(media)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(flags);
+            command.spawn()
+        };
+        let child = match spawn_mpv(CREATE_NO_WINDOW) {
+            Ok(child) => child,
+            Err(err) if err.raw_os_error() == Some(ERROR_NOT_SUPPORTED) => {
+                spawn_mpv(DETACHED_PROCESS).map_err(|fallback_err| {
+                    format!(
+                        "Lancement de mpv impossible (mode normal : {err}; mode détaché : {fallback_err})"
+                    )
+                })?
+            }
+            Err(err) => return Err(format!("Lancement de mpv impossible : {err}")),
+        };
 
         self.child = Some(child);
         self.paused = false;
 
         if let Err(err) = crate::workerw::attach_layered(&target) {
-            self.stop();
-            return Err(err);
+            return match self.stop() {
+                Ok(()) => Err(err),
+                Err(stop_err) => Err(format!("{err}; arrêt de mpv impossible : {stop_err}")),
+            };
         }
         Ok(())
     }
 
-    pub fn is_running(&mut self) -> bool {
+    pub fn is_running(&mut self) -> Result<bool, String> {
         match self.child.as_mut() {
-            Some(child) => matches!(child.try_wait(), Ok(None)),
-            None => false,
+            Some(child) => child
+                .try_wait()
+                .map(|status| status.is_none())
+                .map_err(|err| format!("Vérification de mpv impossible : {err}")),
+            None => persisted_pid_running()
+                .map_err(|err| format!("Vérification de mpv impossible : {err}")),
         }
     }
 
@@ -76,36 +118,387 @@ impl Engine {
     }
 
     pub fn toggle_pause(&mut self) -> Result<(), String> {
-        let paused = !self.paused;
-        let mut pipe = OpenOptions::new()
+        if !self.is_running()? {
+            return Err("mpv n'est plus en cours d'exécution".to_string());
+        }
+
+        let pipe_name = if self.child.is_some() {
+            pipe_path(&self.pipe_id)
+        } else {
+            persisted_pipe_path().map_err(|err| format!("Canal IPC de mpv indisponible : {err}"))?
+        };
+        let pipe = OpenOptions::new()
+            .read(true)
             .write(true)
-            .open(PIPE)
+            .open(pipe_name)
             .map_err(|e| format!("Contrôle de mpv impossible : {e}"))?;
-        let command = format!("{{\"command\":[\"set_property\",\"pause\",{paused}]}}\n");
-        pipe.write_all(command.as_bytes())
-            .map_err(|e| format!("Envoi à mpv impossible : {e}"))?;
-        self.paused = paused;
+        let mut pipe = BufReader::new(pipe);
+        let state = send_ipc_command(&mut pipe, 1, serde_json::json!(["get_property", "pause"]))?;
+        let paused = state
+            .get("data")
+            .and_then(serde_json::Value::as_bool)
+            .ok_or_else(|| "mpv a renvoyé un état de pause invalide".to_string())?;
+        let next_paused = !paused;
+        send_ipc_command(
+            &mut pipe,
+            2,
+            serde_json::json!(["set_property", "pause", next_paused]),
+        )?;
+        self.paused = next_paused;
         Ok(())
     }
 
-    pub fn stop(&mut self) {
+    pub fn stop(&mut self) -> Result<(), String> {
         if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+            match child.try_wait() {
+                Ok(Some(_)) => {}
+                Ok(None) => {
+                    if let Err(kill_err) = child.kill() {
+                        match child.try_wait() {
+                            Ok(Some(_)) => {}
+                            Ok(None) => {
+                                self.child = Some(child);
+                                return Err(format!("Arrêt de mpv impossible : {kill_err}"));
+                            }
+                            Err(wait_err) => {
+                                self.child = Some(child);
+                                return Err(format!(
+                                    "Arrêt de mpv impossible : {kill_err}; vérification impossible : {wait_err}"
+                                ));
+                            }
+                        }
+                    } else if let Err(err) = child.wait() {
+                        self.child = Some(child);
+                        return Err(format!("Attente de l'arrêt de mpv impossible : {err}"));
+                    }
+                }
+                Err(err) => {
+                    self.child = Some(child);
+                    return Err(format!(
+                        "Vérification de mpv avant arrêt impossible : {err}"
+                    ));
+                }
+            }
         }
         self.paused = false;
+        Ok(())
     }
 
-    pub fn stop_running(&self) {
-        let _ = Command::new("taskkill")
-            .args(["/F", "/IM", "mpv.exe"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .status();
+    pub fn stop_all(&mut self) -> Result<(), String> {
+        self.stop()?;
+        match stop_persisted_pid() {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(format!(
+                "Arrêt du processus mpv mémorisé impossible : {err}"
+            )),
+        }
+    }
+
+    pub fn detach(&mut self) -> Result<u32, String> {
+        let Some(child) = self.child.as_ref() else {
+            return Err("Aucun processus mpv à détacher".to_string());
+        };
+        let pid = child.id();
+        let state_path = crate::config::Config::state_path();
+        if let Some(parent) = state_path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("Impossible de créer le dossier d'état de mpv : {e}"))?;
+        }
+        std::fs::write(state_path, format!("{pid}\n{}", self.pipe_id))
+            .map_err(|e| format!("Impossible de mémoriser le PID de mpv : {e}"))?;
+        self.child.take();
+        self.paused = false;
+        Ok(pid)
+    }
+
+    pub fn stop_running() -> Result<(), String> {
+        match stop_persisted_pid() {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(format!("Arrêt de mpv impossible : {err}")),
+        }
+    }
+}
+
+fn mpv_args(media: &Path, target: usize, pipe: &str) -> Vec<String> {
+    let mut args = vec![
+        format!("--wid={target}"),
+        format!("--input-ipc-server={pipe}"),
+    ];
+    if is_still_image(media) {
+        args.push("--panscan=1".to_string());
+    }
+    args.extend(
+        [
+            "--no-config",
+            "--no-audio",
+            "--no-osc",
+            "--no-osd-bar",
+            "--no-input-default-bindings",
+            "--loop-playlist=inf",
+            "--image-display-duration=inf",
+            "--hwdec=auto-safe",
+            "--vo=gpu-next",
+            "--really-quiet",
+        ]
+        .map(str::to_string),
+    );
+    args
+}
+
+fn is_still_image(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|extension| extension.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some("jpg" | "jpeg" | "png" | "webp" | "bmp")
+    )
+}
+
+fn pipe_path(pipe_id: &str) -> String {
+    format!("{PIPE_PREFIX}{pipe_id}")
+}
+
+struct PersistedProcess {
+    pid: u32,
+    pipe_id: Option<String>,
+}
+
+fn read_persisted_process() -> std::io::Result<PersistedProcess> {
+    let text = std::fs::read_to_string(crate::config::Config::state_path())?;
+    parse_persisted_process(&text)
+}
+
+fn parse_persisted_process(text: &str) -> std::io::Result<PersistedProcess> {
+    let mut lines = text.lines();
+    let pid_line = lines
+        .next()
+        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidData))?;
+    let pid = pid_line
+        .trim()
+        .parse::<u32>()
+        .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
+    let pipe_id = lines
+        .next()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    if pipe_id.as_deref().is_some_and(|id| {
+        !id.chars()
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_'))
+    }) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "identifiant de canal IPC invalide",
+        ));
+    }
+    Ok(PersistedProcess { pid, pipe_id })
+}
+
+fn persisted_pipe_path() -> std::io::Result<String> {
+    Ok(match read_persisted_process()?.pipe_id {
+        Some(pipe_id) => pipe_path(&pipe_id),
+        None => LEGACY_PIPE.to_string(),
+    })
+}
+
+fn send_ipc_command(
+    pipe: &mut BufReader<File>,
+    request_id: u64,
+    command: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let message = serde_json::json!({
+        "command": command,
+        "request_id": request_id
+    });
+    let mut bytes = serde_json::to_vec(&message)
+        .map_err(|err| format!("Préparation de la commande IPC impossible : {err}"))?;
+    bytes.push(b'\n');
+    pipe.get_mut()
+        .write_all(&bytes)
+        .map_err(|err| format!("Envoi de la commande IPC à mpv impossible : {err}"))?;
+    pipe.get_mut()
+        .flush()
+        .map_err(|err| format!("Envoi de la commande IPC à mpv impossible : {err}"))?;
+
+    let response = loop {
+        let mut line = String::new();
+        if pipe
+            .read_line(&mut line)
+            .map_err(|err| format!("Lecture de la réponse IPC de mpv impossible : {err}"))?
+            == 0
+        {
+            return Err("mpv a fermé le canal IPC sans répondre".to_string());
+        }
+        let response: serde_json::Value = serde_json::from_str(&line)
+            .map_err(|err| format!("Réponse IPC de mpv invalide : {err}"))?;
+        if response
+            .get("request_id")
+            .and_then(serde_json::Value::as_u64)
+            == Some(request_id)
+        {
+            break response;
+        }
+        if response.get("event").is_none() {
+            return Err("Réponse IPC de mpv inattendue".to_string());
+        }
+    };
+    let result = response
+        .get("error")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| "Réponse IPC de mpv incomplète".to_string())?;
+    if result != "success" {
+        return Err(format!("mpv a refusé la commande IPC : {result}"));
+    }
+    Ok(response)
+}
+
+fn persisted_pid_running() -> std::io::Result<bool> {
+    let process_state = match read_persisted_process() {
+        Ok(process_state) => process_state,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(err),
+    };
+
+    // SAFETY: le handle est ouvert pour consulter l'état du PID mémorisé par LivePaper.
+    unsafe {
+        let process = OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE,
+            FALSE,
+            process_state.pid,
+        );
+        if process.is_null() {
+            let err = std::io::Error::last_os_error();
+            if err.raw_os_error() == Some(ERROR_INVALID_PARAMETER) {
+                return Ok(false);
+            }
+            return Err(err);
+        }
+        let result = WaitForSingleObject(process, 0);
+        if result == u32::MAX {
+            let err = std::io::Error::last_os_error();
+            CloseHandle(process);
+            return Err(err);
+        }
+        CloseHandle(process);
+        match result {
+            0 => Ok(false),
+            258 => Ok(true),
+            _ => Err(std::io::Error::other(format!(
+                "résultat inattendu de WaitForSingleObject : {result}"
+            ))),
+        }
+    }
+}
+
+fn stop_persisted_pid() -> std::io::Result<()> {
+    let path = crate::config::Config::state_path();
+    let process_state = read_persisted_process()?;
+
+    // SAFETY: le handle est créé pour cet identifiant PID lu depuis notre fichier d'état.
+    unsafe {
+        let process: HANDLE = OpenProcess(
+            PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE,
+            FALSE,
+            process_state.pid,
+        );
+        if process.is_null() {
+            let err = std::io::Error::last_os_error();
+            if err.raw_os_error() == Some(ERROR_INVALID_PARAMETER) {
+                return match std::fs::remove_file(&path) {
+                    Ok(()) => Ok(()),
+                    Err(remove_err) if remove_err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                    Err(remove_err) => Err(remove_err),
+                };
+            }
+            return Err(err);
+        }
+        if TerminateProcess(process, 1) == 0 {
+            let err = std::io::Error::last_os_error();
+            CloseHandle(process);
+            return Err(err);
+        }
+        if WaitForSingleObject(process, INFINITE) == u32::MAX {
+            let err = std::io::Error::last_os_error();
+            CloseHandle(process);
+            return Err(err);
+        }
+        CloseHandle(process);
+    }
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err),
     }
 }
 
 impl Drop for Engine {
     fn drop(&mut self) {
-        self.stop();
+        if let Err(err) = self.stop() {
+            eprintln!("Erreur à la fermeture de mpv : {err}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Engine, mpv_args, parse_persisted_process, pipe_path};
+    use std::fs;
+    use std::path::Path;
+
+    #[test]
+    fn still_images_fill_the_target_without_stretching() {
+        let args = mpv_args(Path::new("fond.JPG"), 123, &pipe_path("test"));
+
+        assert!(args.contains(&"--panscan=1".to_string()));
+    }
+
+    #[test]
+    fn videos_keep_their_existing_framing() {
+        let args = mpv_args(Path::new("fond.mp4"), 123, &pipe_path("test"));
+
+        assert!(!args.iter().any(|arg| arg.starts_with("--panscan=")));
+    }
+
+    #[test]
+    fn mpv_validation_reports_missing_and_incompatible_executables() {
+        let dir =
+            std::env::temp_dir().join(format!("livepaper-mpv-validation-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("create test directory");
+        let missing = dir.join("missing.exe");
+        let incompatible = dir.join("mpv.net.exe");
+        let valid = dir.join("mpv.exe");
+        fs::write(&incompatible, []).expect("create incompatible fixture");
+        fs::write(&valid, []).expect("create valid fixture");
+
+        assert!(Engine::validate_mpv(&missing).is_err());
+        assert!(Engine::validate_mpv(&incompatible).is_err());
+        assert!(Engine::validate_mpv(&valid).is_ok());
+
+        fs::remove_dir_all(dir).expect("remove test directory");
+    }
+
+    #[test]
+    fn engine_instances_receive_distinct_ipc_pipes() {
+        let first = Engine::default();
+        let second = Engine::default();
+
+        assert_ne!(first.pipe_id, second.pipe_id);
+        assert_ne!(pipe_path(&first.pipe_id), pipe_path(&second.pipe_id));
+    }
+
+    #[test]
+    fn persisted_process_supports_legacy_pid_and_validates_pipe_ids() {
+        let legacy = parse_persisted_process("1234").expect("parse legacy PID");
+        assert_eq!(legacy.pid, 1234);
+        assert!(legacy.pipe_id.is_none());
+
+        let current = parse_persisted_process("5678\n123-0").expect("parse PID and pipe ID");
+        assert_eq!(current.pid, 5678);
+        assert_eq!(current.pipe_id.as_deref(), Some("123-0"));
+
+        assert!(parse_persisted_process("5678\n..\\outside").is_err());
     }
 }

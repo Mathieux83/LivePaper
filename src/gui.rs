@@ -1,8 +1,9 @@
 use crate::config::Config;
 use crate::engine::Engine;
+use crate::media::{self, EXTENSIONS};
 use eframe::egui::{self, Align, Color32, Layout, RichText, Stroke, vec2};
 use rand::RngExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 const BG: Color32 = Color32::from_rgb(17, 17, 24);
 const CARD: Color32 = Color32::from_rgb(28, 28, 40);
@@ -14,10 +15,6 @@ const IMAGE: Color32 = Color32::from_rgb(74, 222, 128);
 const MUTED: Color32 = Color32::from_rgb(148, 148, 172);
 const DANGER: Color32 = Color32::from_rgb(248, 113, 113);
 
-const EXTENSIONS: [&str; 11] = [
-    "mp4", "webm", "mkv", "mov", "avi", "m4v", "jpg", "jpeg", "png", "webp", "gif",
-];
-
 enum Action {
     Apply(usize),
     Remove(usize),
@@ -27,69 +24,88 @@ struct App {
     config: Config,
     engine: Engine,
     status: String,
+    mpv_error: Option<String>,
 }
 
 impl App {
     fn play_pause(&mut self) {
-        if !self.engine.is_running() {
-            let index = self
-                .config
-                .selected
-                .as_ref()
-                .and_then(|s| self.config.library.iter().position(|p| p == s))
-                .or(if self.config.library.is_empty() {
-                    None
-                } else {
-                    Some(0)
-                });
-            match index {
-                Some(i) => self.apply(i),
-                None => self.status = "Bibliothèque vide".to_string(),
+        match self.engine.is_running() {
+            Ok(false) => {
+                let index = self
+                    .config
+                    .selected
+                    .as_ref()
+                    .and_then(|s| self.config.library.iter().position(|p| p == s))
+                    .or(if self.config.library.is_empty() {
+                        None
+                    } else {
+                        Some(0)
+                    });
+                match index {
+                    Some(i) => self.apply(i),
+                    None => self.status = "Bibliothèque vide".to_string(),
+                }
             }
-        } else {
-            match self.engine.toggle_pause() {
+            Ok(true) => match self.engine.toggle_pause() {
                 Ok(()) => {
                     self.status = if self.engine.is_paused() {
                         "En pause".to_string()
                     } else {
                         "Lecture".to_string()
-                    };
+                    }
                 }
                 Err(err) => self.status = err,
-            }
+            },
+            Err(err) => self.status = err,
         }
     }
 
     fn new() -> Self {
-        let config = Config::load();
+        let (config, mut status) = match Config::load() {
+            Ok(config) => (config, "Prêt".to_string()),
+            Err(err) => (
+                Config::default(),
+                format!("Erreur de configuration : {err}"),
+            ),
+        };
+        let mpv_error = Engine::validate_mpv(&config.mpv_path()).err();
+        if let Some(err) = &mpv_error
+            && status == "Prêt"
+        {
+            status = err.clone();
+        }
         let mut engine = Engine::default();
-        if let Some(last) = config.selected.clone() {
-            if last.exists() {
-                let _ = engine.apply(&last, &config.mpv_path());
-            }
+        if mpv_error.is_none()
+            && let Some(last) = config.selected.clone()
+            && last.exists()
+            && let Err(err) = engine.apply(&last, &config.mpv_path())
+        {
+            status = err;
         }
         Self {
             config,
             engine,
-            status: "Prêt".to_string(),
+            status,
+            mpv_error,
         }
     }
 
     fn add_paths(&mut self, paths: Vec<PathBuf>) {
         let mut added = 0;
         for path in paths {
-            let is_media = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|e| EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
-                .unwrap_or(false);
-            if is_media && !self.config.library.contains(&path) {
+            if media::is_media(&path) && !self.config.library.contains(&path) {
                 self.config.library.push(path);
                 added += 1;
             }
         }
-        let _ = self.config.save();
-        self.status = format!("{added} fichier(s) ajouté(s)");
+        self.save_config(format!("{added} fichier(s) ajouté(s)"));
+    }
+
+    fn save_config(&mut self, success_status: String) {
+        self.status = match self.config.save() {
+            Ok(()) => success_status,
+            Err(err) => format!("{success_status}, mais sauvegarde impossible : {err}"),
+        };
     }
 
     fn pick_files(&mut self) {
@@ -102,6 +118,33 @@ impl App {
         }
     }
 
+    fn choose_mpv(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Choisir mpv.exe")
+            .add_filter("Exécutable", &["exe"])
+            .pick_file()
+        else {
+            return;
+        };
+
+        if let Err(err) = Engine::validate_mpv(&path) {
+            self.status = err.clone();
+            self.mpv_error = Some(err);
+            return;
+        }
+
+        self.config.mpv = Some(path);
+        self.mpv_error = None;
+        if let Some(selected) = self.config.selected.clone().filter(|path| path.exists()) {
+            match self.engine.apply(&selected, &self.config.mpv_path()) {
+                Ok(()) => self.save_config("Fond appliqué".to_string()),
+                Err(err) => self.status = err,
+            }
+        } else {
+            self.save_config("Chemin de mpv enregistré".to_string());
+        }
+    }
+
     fn apply(&mut self, index: usize) {
         let Some(path) = self.config.library.get(index).cloned() else {
             return;
@@ -109,8 +152,7 @@ impl App {
         match self.engine.apply(&path, &self.config.mpv_path()) {
             Ok(()) => {
                 self.config.selected = Some(path);
-                let _ = self.config.save();
-                self.status = "Fond appliqué".to_string();
+                self.save_config("Fond appliqué".to_string());
             }
             Err(err) => self.status = err,
         }
@@ -122,8 +164,7 @@ impl App {
             if self.config.selected.as_ref() == Some(&removed) {
                 self.config.selected = None;
             }
-            let _ = self.config.save();
-            self.status = "Fond supprimé".to_string();
+            self.save_config("Fond supprimé".to_string());
         }
     }
 
@@ -138,19 +179,11 @@ impl App {
     }
 
     fn stop(&mut self) {
-        self.engine.stop();
-        self.status = "Lecture arrêtée".to_string();
+        self.status = match self.engine.stop_all() {
+            Ok(()) => "Lecture arrêtée".to_string(),
+            Err(err) => err,
+        };
     }
-}
-
-fn is_video(path: &Path) -> bool {
-    matches!(
-        path.extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.to_ascii_lowercase())
-            .as_deref(),
-        Some("mp4" | "webm" | "mkv" | "mov" | "avi" | "m4v" | "gif")
-    )
 }
 
 fn badge(ui: &mut egui::Ui, text: &str, color: Color32) {
@@ -205,11 +238,18 @@ impl eframe::App for App {
             self.add_paths(dropped);
         }
 
-        let running = self.engine.is_running();
+        let running = match self.engine.is_running() {
+            Ok(running) => running,
+            Err(err) => {
+                self.status = err;
+                true
+            }
+        };
         let paused = self.engine.is_paused();
         let mut want_toggle = false;
         let mut action: Option<Action> = None;
         let mut want_add = false;
+        let mut want_choose_mpv = false;
         let mut want_random = false;
         let mut want_stop = false;
 
@@ -218,7 +258,7 @@ impl eframe::App for App {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("LocalWallpaper").size(26.0).strong());
+                        ui.label(RichText::new("LivePaper").size(26.0).strong());
                         ui.label(
                             RichText::new(format!(
                                 "{} fond(s) dans la bibliothèque",
@@ -228,6 +268,16 @@ impl eframe::App for App {
                         );
                     });
                 });
+                if let Some(err) = &self.mpv_error {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(err).color(DANGER));
+                        if ui.button("Choisir mpv.exe").clicked() {
+                            want_choose_mpv = true;
+                        }
+                        ui.hyperlink_to("Télécharger mpv officiel", "https://mpv.io/installation/");
+                    });
+                    ui.add_space(6.0);
+                }
                 ui.add_space(8.0);
 
                 let list_height = (ui.available_height() - 76.0).max(120.0);
@@ -271,58 +321,32 @@ impl eframe::App for App {
                                 .show(ui, |ui| {
                                     ui.set_width(ui.available_width());
                                     ui.horizontal(|ui| {
-                                        let add = egui::Button::new(
-                                            RichText::new("+  Ajouter")
-                                                .size(15.0)
-                                                .color(Color32::WHITE)
-                                                .strong(),
-                                        )
-                                        .fill(ACCENT)
-                                        .min_size(vec2(130.0, 42.0));
-                                        if ui.add(add).clicked() {
-                                            want_add = true;
-                                        }
-
-                                        let toggle_label = if !running {
-                                            "Lecture"
-                                        } else if paused {
-                                            "Reprendre"
+                                        if media::is_video(path) {
+                                            badge(ui, "VIDÉO", VIDEO);
                                         } else {
-                                            "Pause"
-                                        };
-                                        if ui
-                                            .add(
-                                                egui::Button::new(toggle_label)
-                                                    .min_size(vec2(110.0, 42.0)),
-                                            )
-                                            .clicked()
-                                        {
-                                            want_toggle = true;
+                                            badge(ui, "IMAGE", IMAGE);
                                         }
-
-                                        if ui
-                                            .add(
-                                                egui::Button::new("Aléatoire")
-                                                    .min_size(vec2(110.0, 42.0)),
-                                            )
-                                            .clicked()
-                                        {
-                                            want_random = true;
-                                        }
-                                        if ui
-                                            .add_enabled(
-                                                running,
-                                                egui::Button::new("Arrêter")
-                                                    .min_size(vec2(110.0, 42.0)),
-                                            )
-                                            .clicked()
-                                        {
-                                            want_stop = true;
-                                        }
+                                        ui.vertical(|ui| {
+                                            ui.label(RichText::new(name).size(15.0).strong());
+                                            ui.label(RichText::new(folder).size(11.0).color(MUTED));
+                                        });
                                         ui.with_layout(
                                             Layout::right_to_left(Align::Center),
                                             |ui| {
-                                                ui.label(RichText::new(&self.status).color(MUTED));
+                                                let remove = egui::Button::new(
+                                                    RichText::new("Supprimer").color(DANGER),
+                                                );
+                                                if ui.add(remove).clicked() {
+                                                    action = Some(Action::Remove(i));
+                                                }
+                                                let label =
+                                                    if active { "Actif" } else { "Appliquer" };
+                                                if ui
+                                                    .add_enabled(!active, egui::Button::new(label))
+                                                    .clicked()
+                                                {
+                                                    action = Some(Action::Apply(i));
+                                                }
                                             },
                                         );
                                     });
@@ -343,6 +367,19 @@ impl eframe::App for App {
                     if ui.add(add).clicked() {
                         want_add = true;
                     }
+                    let toggle_label = if !running {
+                        "Lecture"
+                    } else if paused {
+                        "Reprendre"
+                    } else {
+                        "Pause"
+                    };
+                    if ui
+                        .add(egui::Button::new(toggle_label).min_size(vec2(120.0, 42.0)))
+                        .clicked()
+                    {
+                        want_toggle = true;
+                    }
                     if ui
                         .add(egui::Button::new("Aléatoire").min_size(vec2(120.0, 42.0)))
                         .clicked()
@@ -350,7 +387,10 @@ impl eframe::App for App {
                         want_random = true;
                     }
                     if ui
-                        .add(egui::Button::new("Arrêter").min_size(vec2(120.0, 42.0)))
+                        .add_enabled(
+                            running,
+                            egui::Button::new("Arrêter").min_size(vec2(120.0, 42.0)),
+                        )
                         .clicked()
                     {
                         want_stop = true;
@@ -369,6 +409,9 @@ impl eframe::App for App {
         if want_add {
             self.pick_files();
         }
+        if want_choose_mpv {
+            self.choose_mpv();
+        }
         if want_random {
             self.random();
         }
@@ -384,14 +427,14 @@ impl eframe::App for App {
 pub fn run() {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("LocalWallpaper")
+            .with_title("LivePaper")
             .with_inner_size([780.0, 540.0])
             .with_min_inner_size([580.0, 380.0]),
         ..Default::default()
     };
 
     let result = eframe::run_native(
-        "LocalWallpaper",
+        "LivePaper",
         options,
         Box::new(|cc| {
             apply_theme(&cc.egui_ctx);

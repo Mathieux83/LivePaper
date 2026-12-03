@@ -70,10 +70,8 @@ pub fn find_target() -> Option<Target> {
 }
 
 pub fn attach_layered(target: &Target) -> Result<(), String> {
-    let Some(view) = target.shell_view else {
-        return Ok(());
-    };
-
+    // SAFETY: target HWNDs originate from desktop enumeration and hwnd is found
+    // as a child of target.parent before Win32 style/geometry APIs are called.
     unsafe {
         for _ in 0..40 {
             let hwnd = FindWindowExW(
@@ -83,27 +81,35 @@ pub fn attach_layered(target: &Target) -> Result<(), String> {
                 ptr::null(),
             );
             if !hwnd.is_null() {
-                let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
-                SetWindowLongW(hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED as i32);
-                SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+                if target.shell_view.is_some() {
+                    let ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
+                    SetWindowLongW(hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED as i32);
+                    SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+                }
 
                 let mut rect: RECT = std::mem::zeroed();
-                GetClientRect(target.parent, &mut rect);
-                SetWindowPos(
+                if GetClientRect(target.parent, &mut rect) == 0 {
+                    return Err("Impossible de mesurer la zone du bureau".to_string());
+                }
+                let insert_after = target.shell_view.unwrap_or(ptr::null_mut());
+                if SetWindowPos(
                     hwnd,
-                    view,
+                    insert_after,
                     0,
                     0,
                     rect.right - rect.left,
                     rect.bottom - rect.top,
                     SWP_NOACTIVATE | SWP_SHOWWINDOW,
-                );
+                ) == 0
+                {
+                    return Err("Impossible d'ajuster la fenêtre mpv à l'écran".to_string());
+                }
                 return Ok(());
             }
             std::thread::sleep(Duration::from_millis(100));
         }
     }
-    Err("Fenêtre mpv introuvable sous Progman".to_string())
+    Err("Fenêtre mpv introuvable dans le bureau".to_string())
 }
 
 unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
