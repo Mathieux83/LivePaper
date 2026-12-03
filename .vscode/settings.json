@@ -1,0 +1,70 @@
+{
+	"editor.defaultFormatter": "esbenp.prettier-vscode",
+	"editor.formatOnSave": true,
+	"editor.codeActionsOnSave": {
+		"source.fixAll.biome": "explicit"
+	},
+
+	"commandOnAllFiles.excludeFolders": [
+		"node_modules",
+		".git",
+		".vscode",
+		".vscode-test",
+		"dist",
+		"build",
+		"out",
+		".next",
+		"coverage",
+		"vendor",
+		".venv",
+		"venv",
+		"__pycache__",
+		"target"
+	],
+
+	"commandOnAllFiles.commands": {
+		"Supprimer les commentaires du projet": {
+			"command": "remove-comments.removeAllComments",
+			"includeFileExtensions": [
+				".js",
+				".jsx",
+				".mjs",
+				".cjs",
+				".ts",
+				".tsx",
+				".css",
+				".scss",
+				".html",
+				".jsonc",
+				".py",
+				".rs",
+				".toml",
+				".yaml",
+				".md"
+			],
+			"saveFiles": true
+		},
+
+		"Formater le projet avec Prettier": {
+			"command": "editor.action.formatDocument",
+			"includeFileExtensions": [
+				".js",
+				".jsx",
+				".mjs",
+				".cjs",
+				".ts",
+				".tsx",
+				".css",
+				".scss",
+				".html",
+				".jsonc",
+				".py",
+				".rs",
+				".toml",
+				".yaml",
+				".md"
+			],
+			"saveFiles": true
+		}
+	}
+}

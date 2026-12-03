@@ -20,19 +20,19 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 ## P0 — Bloquant (à traiter en premier)
 
 - [x] **P0-01 — Réparer la régression de l'UI dans `gui.rs`.** Compilation vérifiée ; test visuel sous Windows non effectué.
-  Dans `update()`, les boutons de la barre d'actions (Ajouter, Lecture / Pause, Aléatoire, Arrêter, statut) ont été collés **à l'intérieur de la boucle des cartes** et ont remplacé le contenu d'une carte (badge VIDÉO / IMAGE, nom, dossier, boutons Appliquer et Supprimer). Conséquences : plus de moyen d'appliquer ou de supprimer un fond depuis la liste, `action` n'est jamais renseigné, `name`, `folder`, `i`, `badge`, `is_video`, `Action`, `DANGER`, `VIDEO`, `IMAGE` deviennent du code mort.
-  À faire : restaurer le contenu d'origine des cartes ; déplacer le bouton **Lecture / Pause / Reprendre** dans la barre d'actions du bas (une seule barre, sans doublon) ; garder le bouton Arrêter désactivé quand rien ne tourne ; zéro warning.
-  Critère : chaque carte montre badge, nom, dossier, Appliquer / Actif, Supprimer ; la barre du bas contient Ajouter, Lecture-Pause, Aléatoire, Arrêter et le statut.
+      Dans `update()`, les boutons de la barre d'actions (Ajouter, Lecture / Pause, Aléatoire, Arrêter, statut) ont été collés **à l'intérieur de la boucle des cartes** et ont remplacé le contenu d'une carte (badge VIDÉO / IMAGE, nom, dossier, boutons Appliquer et Supprimer). Conséquences : plus de moyen d'appliquer ou de supprimer un fond depuis la liste, `action` n'est jamais renseigné, `name`, `folder`, `i`, `badge`, `is_video`, `Action`, `DANGER`, `VIDEO`, `IMAGE` deviennent du code mort.
+      À faire : restaurer le contenu d'origine des cartes ; déplacer le bouton **Lecture / Pause / Reprendre** dans la barre d'actions du bas (une seule barre, sans doublon) ; garder le bouton Arrêter désactivé quand rien ne tourne ; zéro warning.
+      Critère : chaque carte montre badge, nom, dossier, Appliquer / Actif, Supprimer ; la barre du bas contient Ajouter, Lecture-Pause, Aléatoire, Arrêter et le statut.
 
 - [x] **P0-02 — Fond d'écran perdu en mode CLI.** Implémenté avec PID persistant ; compilation vérifiée, comportement mpv non testé sous Windows.
-  Dans `run_cli` (`main.rs`), l'`Engine` est détruit à la fin du bloc et son `Drop` appelle `stop()`, ce qui tue mpv immédiatement : `--set`, `--random` et `--apply-last` ne laissent probablement rien à l'écran. Choisir un modèle (processus mpv détaché qui survit à la CLI, avec PID mémorisé dans un fichier d'état) et l'implémenter. Adapter `--stop` en conséquence (voir P1-01).
+      Dans `run_cli` (`main.rs`), l'`Engine` est détruit à la fin du bloc et son `Drop` appelle `stop()`, ce qui tue mpv immédiatement : `--set`, `--random` et `--apply-last` ne laissent probablement rien à l'écran. Choisir un modèle (processus mpv détaché qui survit à la CLI, avec PID mémorisé dans un fichier d'état) et l'implémenter. Adapter `--stop` en conséquence (voir P1-01).
 
 - [x] **P0-03 — Unifier le nom du projet.** Titres et documentation renommés LivePaper ; configuration et PID migrés par copie depuis `%APPDATA%\LocalWallpaper`, sans supprimer les originaux.
-  Le dépôt s'appelle LivePaper mais `README.md`, le titre de la fenêtre, le titre dans l'UI et le dossier de config (`%APPDATA%\LocalWallpaper`) disent « LocalWallpaper ». Choisir un nom, l'appliquer partout et **migrer** l'ancien dossier de config sans perte.
+      Le dépôt s'appelle LivePaper mais `README.md`, le titre de la fenêtre, le titre dans l'UI et le dossier de config (`%APPDATA%\LocalWallpaper`) disent « LocalWallpaper ». Choisir un nom, l'appliquer partout et **migrer** l'ancien dossier de config sans perte.
 
 - [x] **P0-05 — Corriger l'affichage CLI sous Windows.** Le binaire est natif console, les sorties sont flushées et `--list`/`--stop` retournent correctement au terminal. Vérifié dans PowerShell Windows.
 
-- [x] **P0-04 — Réparer `engine.rs` (code dupliqué qui ne compilait pas).** Corrigé dans le commit `3b6a368` : bloc dupliqué supprimé, erreur d'`attach_layered` propagée. *Compilation non revérifiée.*
+- [x] **P0-04 — Réparer `engine.rs` (code dupliqué qui ne compilait pas).** Corrigé dans le commit `3b6a368` : bloc dupliqué supprimé, erreur d'`attach_layered` propagée. _Compilation non revérifiée._
 
 - [x] **P0-06 — Corriger l'erreur de lancement mpv 50 depuis l'interface.** Flux standards de mpv isolés et repli `DETACHED_PROCESS` ajouté pour l'erreur 50 ; le démarrage GUI réel n'a pas reproduit l'erreur et reste à confirmer par l'utilisateur.
 

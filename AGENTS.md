@@ -27,13 +27,13 @@ Il pilote `mpv.exe` en l'incrustant comme fenêtre enfant du bureau (Progman / W
 
 ### Architecture
 
-| Fichier | Rôle |
-| --- | --- |
-| `src/main.rs` | Point d'entrée, parsing CLI, bascule CLI / GUI, console parente |
-| `src/gui.rs` | Interface egui : thème, bibliothèque, barre d'actions, drag & drop |
-| `src/engine.rs` | `Engine` : lance / arrête mpv, pause / reprise via IPC |
-| `src/workerw.rs` | Détection de la fenêtre bureau et attachement de la fenêtre mpv |
-| `src/config.rs` | `Config` : bibliothèque, fond sélectionné, chemin de mpv |
+| Fichier          | Rôle                                                               |
+| ---------------- | ------------------------------------------------------------------ |
+| `src/main.rs`    | Point d'entrée, parsing CLI, bascule CLI / GUI, console parente    |
+| `src/gui.rs`     | Interface egui : thème, bibliothèque, barre d'actions, drag & drop |
+| `src/engine.rs`  | `Engine` : lance / arrête mpv, pause / reprise via IPC             |
+| `src/workerw.rs` | Détection de la fenêtre bureau et attachement de la fenêtre mpv    |
+| `src/config.rs`  | `Config` : bibliothèque, fond sélectionné, chemin de mpv           |
 
 Flux : `Config::load` → `Engine::apply` → `workerw::find_target` → `mpv --wid=<hwnd>` → `workerw::attach_layered`.
 

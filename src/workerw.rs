@@ -475,6 +475,8 @@ pub struct BehaviorConfig {
     pub fullscreen: WindowBehavior,
     pub maximized: WindowBehavior,
     pub background: Option<BackgroundSpec>,
+    pub rotation: Option<Duration>,
+    pub library: Vec<PathBuf>,
 }
 
 impl Default for BehaviorConfig {
@@ -483,8 +485,21 @@ impl Default for BehaviorConfig {
             fullscreen: WindowBehavior::Continue,
             maximized: WindowBehavior::Continue,
             background: None,
+            rotation: None,
+            library: Vec::new(),
         }
     }
+}
+
+fn next_media(library: &[PathBuf], current: &std::path::Path) -> Option<PathBuf> {
+    if library.len() < 2 {
+        return None;
+    }
+    let index = library
+        .iter()
+        .position(|path| path == current)
+        .unwrap_or(library.len() - 1);
+    Some(library[(index + 1) % library.len()].clone())
 }
 
 fn behavior_message(state: ForegroundWindowState, behavior: WindowBehavior) -> Option<String> {
@@ -513,15 +528,23 @@ pub fn spawn_behavior_worker(
         .name("livepaper-window-behavior".to_string())
         .spawn(move || {
             let mut stopped_by_behavior = false;
+            let mut last_rotation = std::time::Instant::now();
             loop {
                 std::thread::sleep(BEHAVIOR_POLL_INTERVAL);
-                let (fullscreen, maximized, background) = match state.lock() {
-                    Ok(state) => (state.fullscreen, state.maximized, state.background.clone()),
+                let (fullscreen, maximized, background, rotation, library) = match state.lock() {
+                    Ok(state) => (
+                        state.fullscreen,
+                        state.maximized,
+                        state.background.clone(),
+                        state.rotation,
+                        state.library.clone(),
+                    ),
                     Err(_) => return,
                 };
                 if fullscreen == WindowBehavior::Continue
                     && maximized == WindowBehavior::Continue
                     && !stopped_by_behavior
+                    && rotation.is_none()
                 {
                     continue;
                 }
@@ -585,7 +608,7 @@ pub fn spawn_behavior_worker(
                     }
                     if stopped_by_behavior {
                         stopped_by_behavior = false;
-                        match background {
+                        match background.as_ref() {
                             Some(spec) => match engine.lock() {
                                 Ok(mut engine) => match engine.apply(
                                     &spec.media,
@@ -610,6 +633,39 @@ pub fn spawn_behavior_worker(
                                     "Aucun fond sélectionné à réappliquer après l'arrêt automatique"
                                         .to_string(),
                                 );
+                            }
+                        }
+                    }
+                }
+                if let (Some(period), Some(spec)) = (rotation, background.as_ref())
+                    && last_rotation.elapsed() >= period
+                {
+                    last_rotation = std::time::Instant::now();
+                    if let Some(next) = next_media(&library, &spec.media)
+                        && let Ok(mut engine) = engine.lock()
+                    {
+                        let running = engine.is_running().unwrap_or(false);
+                        if running && !engine.is_paused() {
+                            match engine.apply(
+                                &next,
+                                &spec.mpv,
+                                spec.display.as_deref(),
+                                &spec.settings,
+                            ) {
+                                Ok(()) => {
+                                    message =
+                                        Some(format!("Rotation automatique : {}", next.display()));
+                                    let _ = updates.send(TrayUpdate::Selected(next.clone()));
+                                    if let Ok(mut state) = state.lock()
+                                        && let Some(background) = state.background.as_mut()
+                                    {
+                                        background.media = next;
+                                    }
+                                }
+                                Err(error) => {
+                                    message =
+                                        Some(format!("Rotation automatique impossible : {error}"));
+                                }
                             }
                         }
                     }

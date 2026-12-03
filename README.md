@@ -10,7 +10,47 @@ La case **Lancer avec Windows** active le démarrage automatique pour l'utilisat
 
 Le sélecteur **Écran cible** permet de choisir un écran précis ou d'étendre le fond à tous les écrans.
 
-La **Rotation automatique** fait défiler la bibliothèque dans l'ordre choisi, à un intervalle réglable de 1 à 1 440 minutes pendant la lecture ; elle reste active lorsque la fenêtre est masquée dans la zone de notification.
+## Comportement lors d'une application au premier plan
+
+LivePaper peut réagir automatiquement quand une autre application passe au
+premier plan, par exemple pour ne pas gaspiller de GPU pendant une partie ou
+une vidéo. Deux situations sont distinguées et configurables séparément dans
+**Réglages mpv → Comportement des fenêtres** :
+
+| Situation                                | Détection                                                              |
+| ---------------------------------------- | ---------------------------------------------------------------------- |
+| Application en plein écran               | La fenêtre active couvre tout le moniteur et n'a pas de barre de titre |
+| Application maximisée                    | La fenêtre active est agrandie mais conserve sa barre de titre         |
+| Bureau, barre des tâches, vue des tâches | Ignorés, aucun comportement appliqué                                   |
+
+Chaque situation accepte trois comportements :
+
+| Comportement    | Effet sur le fond                                                |
+| --------------- | ---------------------------------------------------------------- |
+| Continuer       | Le fond continue de jouer normalement                            |
+| Mettre en pause | mpv est mis en pause, le fond reprend à la sortie                |
+| Arrêter         | mpv est fermé et relancé automatiquement au retour sur le bureau |
+
+Les valeurs par défaut sont `Continuer` pour les deux situations, donc aucun
+changement de comportement tant que rien n'est configuré.
+
+Une pause ou un arrêt déclenché par LivePaper n'interfère pas avec tes actions
+manuelles : si tu as mis le fond en pause toi-même, LivePaper ne le reprendra
+pas à la fin du plein écran.
+
+La détection s'exécute dans un thread dédié, une fois par seconde. Elle continue
+de fonctionner quand la fenêtre LivePaper est réduite dans la zone de
+notification.
+
+## Rotation automatique
+
+La rotation change de fond à intervalle régulier, entre 1 minute et 24 heures,
+parmi les médias de la bibliothèque. Elle fonctionne elle aussi fenêtre masquée,
+et s'interrompt si le fond est en pause ou arrêté.
+
+La rotation repart de zéro à chaque lancement de LivePaper.
+
+---
 
 Le panneau **Réglages mpv** permet aussi de définir séparément le comportement du fond face à une application en plein écran ou maximisée : **Continuer**, **Arrêter** ou **Mettre en pause**. Les options **Arrêter** réappliquent le fond sélectionné lorsque l'application quitte cet état. Les réglages mpv permettent d'activer l'audio et son volume, de choisir le cadrage (automatique, remplir, ajuster ou étirer), de limiter la cadence de sortie entre 10 et 120 FPS, de sélectionner `mpv.exe` et d'activer ou désactiver le décodage matériel. Par défaut, les deux comportements de fenêtre sont sur **Continuer** ; le reste conserve ses valeurs actuelles : audio désactivé, images recadrées pour remplir l'écran, vidéos ajustées, limite FPS désactivée et décodage matériel automatique. La limite FPS filtre les images affichées, mais ne garantit pas une réduction équivalente du travail de décodage.
 
@@ -39,8 +79,8 @@ Le binaire est dans `target/release/livepaper.exe`.
 
 ## CLI
 
->Le CLI ne consome pas de ram car pas de PID il execute seulement une commande.
-Uniquement Mpv sera utilisé.
+> Le CLI ne consome pas de ram car pas de PID il execute seulement une commande.
+> Uniquement Mpv sera utilisé.
 
 ```bash
 livepaper.exe --add "C:\Wallpapers"
@@ -64,8 +104,8 @@ Chaque sauvegarde conserve la version précédente dans `config.json.bak`. Une c
 
 ```json
 {
-  "library": ["C:\\Wallpapers\\fond.mp4"],
-  "selected": "C:\\Wallpapers\\fond.mp4",
-  "mpv": "C:\\Tools\\mpv\\mpv.exe"
+	"library": ["C:\\Wallpapers\\fond.mp4"],
+	"selected": "C:\\Wallpapers\\fond.mp4",
+	"mpv": "C:\\Tools\\mpv\\mpv.exe"
 }
 ```

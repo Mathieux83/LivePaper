@@ -263,6 +263,10 @@ impl App {
                     display: config.display.clone(),
                     settings: config.mpv_settings.clone(),
                 }),
+            rotation: config
+                .rotation_interval_minutes
+                .map(|minutes| Duration::from_secs(u64::from(minutes) * 60)),
+            library: config.library.clone(),
         }));
         crate::workerw::spawn_behavior_worker(
             engine.clone(),
@@ -1230,8 +1234,13 @@ impl eframe::App for App {
             self.config.maximized_behavior = Some(maximized_behavior);
             self.save_config("Comportements des fenêtres enregistrés".to_string());
             if let Ok(mut behavior) = self.behavior.lock() {
-                behavior.fullscreen = fullscreen_behavior;
-                behavior.maximized = maximized_behavior;
+                behavior.fullscreen = self.config.fullscreen_behavior();
+                behavior.maximized = self.config.maximized_behavior();
+                behavior.rotation = self
+                    .config
+                    .rotation_interval_minutes
+                    .map(|minutes| Duration::from_secs(u64::from(minutes) * 60));
+                behavior.library = self.config.library.clone();
             }
         }
 
