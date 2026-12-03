@@ -8,8 +8,8 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 
 ## État actuel
 
-- **Dernière mise à jour** : 2026-12-03 (P2-12 terminé)
-- **Compile** : `fmt`, `clippy -D warnings`, `build` et 39 tests passent
+- **Dernière mise à jour** : 2026-12-03 (P3-00 en cours)
+- **Compile** : `fmt`, `clippy -D warnings`, `build` et 40 tests passent
 - **Testé sous Windows** : filtre FPS testé avec mpv ; distinction géométrique maximisé/plein écran et migration des réglages testées, comportement UI/mpv non vérifié visuellement
 - **Fonctionnel** : GUI, CLI, bibliothèque avec recherche/filtres/tri et dossiers surveillés, miniatures asynchrones et cache local, drag & drop, pause / reprise via IPC mpv, comportements configurables pour fenêtres maximisées et plein écran, tray, démarrage Windows, cible d'écran, rotation automatique et réglages mpv
 - **Régression connue** : aucune pour P0-01
@@ -67,7 +67,7 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 
 ## P3 — Finition
 
-- [ ] **P3-00 - OPTIMISATION** chercher et trouver tout les points de faiblesse memory et cpu pour mpv et pour livepaper.exe, les corriger et optimiser le code au maximum pour un usage ultra légé du CPU et de la RAM, l'optimisation doit etre poussé a son maximum. Optimisation de l'usage du GPU et de la VRAM, Decode et autre en fonctione de ce qui est utilisé.
+- [~] **P3-00 — Optimisation** : cache de 96 textures (~13,5 Mio bruts), réductions d'allocations/sondages et suppression du réveil UI périodique en tray ; mesures initiales révèlent 6,24 % CPU LivePaper en tray vidéo (mpv : 0,23 %), comparaison après changement restante.
 - [ ] **P3-01 — README à jour** : nom, captures d'écran, installation de mpv, exemples CLI, dépannage. Corriger la mention « native-windows-gui » (le projet utilise egui).
 - [ ] **P3-02 — Supprimer ou régénérer `Structure.md`** (contient un chemin local personnel) ; ajouter `.gitignore` utile.
 - [ ] **P3-03 — Icône d'application** et métadonnées de l'exécutable Windows (`winres` / `embed-resource`).
@@ -85,6 +85,9 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 
 ## Journal (le plus récent en premier)
 
+- **2026-12-03** — P3-00 : analyse des huit relevés (2 par scénario) : LivePaper atteint 6,24 % CPU en tray vidéo contre 0,01 % fenêtre ouverte ; mpv reste comparable (0,23 % contre 0,55 %), RAM/GPU/VRAM stables. Suppression du repaint UI toutes les 250 ms quand masquée ; `fmt`, clippy, build et 40 tests passent, mesures après changement et profilage complémentaire restent à faire.
+- **2026-12-03** — P3-00, vidéo avec fenêtre ouverte (10 s) : LivePaper 0 % CPU / 105 Mio WS ; mpv 0,49 % CPU / 302 Mio WS moyen (353 Mio pic), GPU 3D 21,3 %, VideoDecode 17 %, mémoire GPU dédiée 562 Mio et partagée 146 Mio ; mesures image et tray en attente.
+- **2026-12-03** — P3-00 en cours : cache de miniatures borné à 96 textures, filtrage sans copie de chemins ni allocations d'extensions, et sondages de fenêtres/copies de bibliothèque évités sans comportement actif ; `fmt`, clippy, build et 40 tests passent, mesures runtime CPU/RAM/GPU restant à faire.
 - **2026-12-03** — P2-12 terminé : réglage indépendant du comportement pour les applications en plein écran et maximisées, avec Continuer / Arrêter / Mettre en pause ; ancien réglage conservé à la lecture, `fmt`, clippy, build et 39 tests passent, UI/mpv non vérifiés visuellement.
 - **2026-12-03** — P2-07 ajusté : détection séparée des fenêtres maximisées et du vrai plein écran ; pause sur maximisation, arrêt puis réapplication à la sortie du plein écran ; `fmt`, clippy, build et 38 tests passent, réaction mpv réelle non vérifiée visuellement.
 - **2026-12-03** — P2-11 terminé : raccourcis Ctrl+O, Ctrl+Maj+O, Ctrl+Espace, Ctrl+R, Ctrl+S, Ctrl+Entrée et Ctrl+F ; les actions ne capturent pas la saisie texte ; `fmt`, clippy, build et 37 tests passent, UI non vérifiée visuellement.

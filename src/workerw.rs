@@ -528,34 +528,35 @@ pub fn spawn_behavior_worker(
         .name("livepaper-window-behavior".to_string())
         .spawn(move || {
             let mut stopped_by_behavior = false;
+            let mut window_behavior_was_enabled = false;
             let mut last_rotation = std::time::Instant::now();
             loop {
                 std::thread::sleep(BEHAVIOR_POLL_INTERVAL);
-                let (fullscreen, maximized, background, rotation, library) = match state.lock() {
-                    Ok(state) => (
-                        state.fullscreen,
-                        state.maximized,
-                        state.background.clone(),
-                        state.rotation,
-                        state.library.clone(),
-                    ),
+                let (fullscreen, maximized, rotation) = match state.lock() {
+                    Ok(state) => (state.fullscreen, state.maximized, state.rotation),
                     Err(_) => return,
                 };
-                if fullscreen == WindowBehavior::Continue
-                    && maximized == WindowBehavior::Continue
+                let window_behavior_enabled =
+                    fullscreen != WindowBehavior::Continue || maximized != WindowBehavior::Continue;
+                if !window_behavior_enabled
+                    && !window_behavior_was_enabled
                     && !stopped_by_behavior
                     && rotation.is_none()
                 {
                     continue;
                 }
-                let foreground = match foreground_window_state() {
-                    Ok(foreground) => foreground,
-                    Err(error) => {
-                        let _ = updates.send(TrayUpdate::Status(format!(
-                            "Détection des fenêtres indisponible : {error}"
-                        )));
-                        continue;
+                let foreground = if window_behavior_enabled {
+                    match foreground_window_state() {
+                        Ok(foreground) => foreground,
+                        Err(error) => {
+                            let _ = updates.send(TrayUpdate::Status(format!(
+                                "Détection des fenêtres indisponible : {error}"
+                            )));
+                            continue;
+                        }
                     }
+                } else {
+                    ForegroundWindowState::Normal
                 };
                 let behavior = match foreground {
                     ForegroundWindowState::Fullscreen => fullscreen,
@@ -595,19 +596,28 @@ pub fn spawn_behavior_worker(
                         Err(_) => return,
                     }
                 } else {
-                    if let Ok(mut engine) = engine.lock() {
-                        match engine.update_smart_pause(false) {
-                            Ok(Some(false)) => message = Some("Reprise automatique".to_string()),
-                            Ok(_) => {}
-                            Err(error) => {
-                                message = Some(format!("Reprise automatique impossible : {error}"));
+                    if window_behavior_enabled || window_behavior_was_enabled {
+                        if let Ok(mut engine) = engine.lock() {
+                            match engine.update_smart_pause(false) {
+                                Ok(Some(false)) => {
+                                    message = Some("Reprise automatique".to_string())
+                                }
+                                Ok(_) => {}
+                                Err(error) => {
+                                    message =
+                                        Some(format!("Reprise automatique impossible : {error}"));
+                                }
                             }
+                        } else {
+                            return;
                         }
-                    } else {
-                        return;
                     }
                     if stopped_by_behavior {
                         stopped_by_behavior = false;
+                        let background = match state.lock() {
+                            Ok(state) => state.background.clone(),
+                            Err(_) => return,
+                        };
                         match background.as_ref() {
                             Some(spec) => match engine.lock() {
                                 Ok(mut engine) => match engine.apply(
@@ -637,11 +647,17 @@ pub fn spawn_behavior_worker(
                         }
                     }
                 }
-                if let (Some(period), Some(spec)) = (rotation, background.as_ref())
+                window_behavior_was_enabled = window_behavior_enabled;
+                if let Some(period) = rotation
                     && last_rotation.elapsed() >= period
                 {
                     last_rotation = std::time::Instant::now();
-                    if let Some(next) = next_media(&library, &spec.media)
+                    let (library, background) = match state.lock() {
+                        Ok(state) => (state.library.clone(), state.background.clone()),
+                        Err(_) => return,
+                    };
+                    if let Some(spec) = background.as_ref()
+                        && let Some(next) = next_media(&library, &spec.media)
                         && let Ok(mut engine) = engine.lock()
                     {
                         let running = engine.is_running().unwrap_or(false);

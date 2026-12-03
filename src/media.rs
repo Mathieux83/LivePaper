@@ -7,17 +7,21 @@ pub const EXTENSIONS: [&str; 12] = [
 pub fn is_media(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str()))
+        .is_some_and(|extension| {
+            EXTENSIONS
+                .iter()
+                .any(|supported| extension.eq_ignore_ascii_case(supported))
+        })
 }
 
 pub fn is_video(path: &Path) -> bool {
-    matches!(
-        path.extension()
-            .and_then(|extension| extension.to_str())
-            .map(str::to_ascii_lowercase)
-            .as_deref(),
-        Some("mp4" | "webm" | "mkv" | "mov" | "avi" | "m4v" | "gif")
-    )
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            ["mp4", "webm", "mkv", "mov", "avi", "m4v", "gif"]
+                .iter()
+                .any(|video| extension.eq_ignore_ascii_case(video))
+        })
 }
 
 #[cfg(test)]

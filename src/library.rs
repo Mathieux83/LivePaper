@@ -86,7 +86,7 @@ pub fn filtered_library(
     search: &str,
     filter: MediaFilter,
     sort: LibrarySort,
-) -> Vec<(usize, PathBuf)> {
+) -> Vec<usize> {
     let query = search.trim().to_lowercase();
     let mut items: Vec<_> = library
         .iter()
@@ -100,30 +100,37 @@ pub fn filtered_library(
             query.is_empty() || path.to_string_lossy().to_lowercase().contains(&query)
         })
         .map(|(index, path)| {
-            let name = path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_lowercase();
-            (index, path.clone(), name)
+            let name = if matches!(
+                sort,
+                LibrarySort::NameAscending | LibrarySort::NameDescending
+            ) {
+                Some(
+                    path.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_lowercase(),
+                )
+            } else {
+                None
+            };
+            (index, name)
         })
         .collect();
 
     items.sort_by(
-        |(left_index, left_path, left_name), (right_index, right_path, right_name)| match sort {
+        |(left_index, left_name), (right_index, right_name)| match sort {
             LibrarySort::NameAscending => left_name
-                .cmp(right_name)
-                .then_with(|| left_path.cmp(right_path)),
+                .as_deref()
+                .cmp(&right_name.as_deref())
+                .then_with(|| library[*left_index].cmp(&library[*right_index])),
             LibrarySort::NameDescending => right_name
-                .cmp(left_name)
-                .then_with(|| left_path.cmp(right_path)),
+                .as_deref()
+                .cmp(&left_name.as_deref())
+                .then_with(|| library[*left_index].cmp(&library[*right_index])),
             LibrarySort::RecentlyAdded => right_index.cmp(left_index),
         },
     );
-    items
-        .into_iter()
-        .map(|(index, path, _)| (index, path))
-        .collect()
+    items.into_iter().map(|(index, _)| index).collect()
 }
 
 pub fn start_folder_watcher() -> io::Result<(Sender<Vec<PathBuf>>, Receiver<FolderScanResult>)> {
@@ -230,13 +237,7 @@ mod tests {
             MediaFilter::Videos,
             LibrarySort::NameAscending,
         );
-        assert_eq!(
-            videos,
-            vec![
-                (2, PathBuf::from(r"C:\Wallpapers\a-video.mkv")),
-                (0, PathBuf::from(r"C:\Wallpapers\z-video.mp4")),
-            ]
-        );
+        assert_eq!(videos, vec![2, 0]);
         assert_eq!(
             filtered_library(
                 &library,
@@ -244,7 +245,7 @@ mod tests {
                 MediaFilter::Images,
                 LibrarySort::RecentlyAdded
             ),
-            vec![(1, PathBuf::from(r"C:\Wallpapers\b-image.png"))]
+            vec![1]
         );
     }
 

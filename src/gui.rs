@@ -6,7 +6,7 @@ use crate::thumbnail::{self, ThumbnailRequest, ThumbnailResult};
 use crate::tray::{TrayController, TrayUpdate};
 use eframe::egui::{self, Align, Color32, Layout, RichText, Stroke, vec2};
 use rand::RngExt;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -25,6 +25,7 @@ const MUTED: Color32 = Color32::from_rgb(148, 148, 172);
 const DANGER: Color32 = Color32::from_rgb(248, 113, 113);
 const DEFAULT_ROTATION_INTERVAL_MINUTES: u32 = 5;
 const MAX_ROTATION_INTERVAL_MINUTES: u32 = 1440;
+const MAX_CACHED_THUMBNAILS: usize = 96;
 
 enum Action {
     Apply(PathBuf),
@@ -44,6 +45,7 @@ struct App {
     status: String,
     mpv_error: Option<String>,
     thumbnails: HashMap<PathBuf, ThumbnailState>,
+    thumbnail_cache_order: VecDeque<PathBuf>,
     thumbnail_requests: Sender<ThumbnailRequest>,
     thumbnail_results: Receiver<ThumbnailResult>,
     watch_folder_requests: Option<Sender<Vec<PathBuf>>>,
@@ -292,6 +294,7 @@ impl App {
             status,
             mpv_error,
             thumbnails: HashMap::new(),
+            thumbnail_cache_order: VecDeque::new(),
             thumbnail_requests,
             thumbnail_results,
             watch_folder_requests,
@@ -331,6 +334,12 @@ impl App {
                 }
                 Err(error) => ThumbnailState::Unavailable(error),
             };
+            if !matches!(state, ThumbnailState::Loading)
+                && let Some(evicted) =
+                    remember_thumbnail(&mut self.thumbnail_cache_order, result.path.clone())
+            {
+                self.thumbnails.remove(&evicted);
+            }
             self.thumbnails.insert(result.path, state);
         }
         if self
@@ -539,6 +548,8 @@ impl App {
         };
         let removed = self.config.library.remove(index);
         self.thumbnails.remove(&removed);
+        self.thumbnail_cache_order
+            .retain(|cached| cached != &removed);
         if self.config.selected.as_ref() == Some(&removed) {
             self.config.selected = None;
         }
@@ -625,6 +636,16 @@ fn window_behavior_selector(ui: &mut egui::Ui, label: &str, behavior: &mut Windo
     changed
 }
 
+fn remember_thumbnail(order: &mut VecDeque<PathBuf>, path: PathBuf) -> Option<PathBuf> {
+    order.retain(|cached| cached != &path);
+    order.push_back(path);
+    if order.len() > MAX_CACHED_THUMBNAILS {
+        order.pop_front()
+    } else {
+        None
+    }
+}
+
 fn apply_theme(ctx: &egui::Context) {
     let mut visuals = egui::Visuals::dark();
     visuals.panel_fill = BG;
@@ -664,7 +685,6 @@ impl eframe::App for App {
         }
         self.poll_watched_folders();
         if self.window_hidden && !self.exit_requested.load(Ordering::Acquire) {
-            ctx.request_repaint_after(Duration::from_millis(250));
             return;
         }
         self.poll_thumbnails(ctx);
@@ -905,7 +925,8 @@ impl eframe::App for App {
                             });
                         }
 
-                        for (_, path) in &visible_items {
+                        for index in &visible_items {
+                            let path = &self.config.library[*index];
                             let active = running && self.config.selected.as_ref() == Some(path);
                             let stroke = if active {
                                 Stroke::new(1.5_f32, ACCENT)
@@ -1333,7 +1354,11 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_ROTATION_INTERVAL_MINUTES, next_library_index, rotation_period};
+    use super::{
+        MAX_CACHED_THUMBNAILS, MAX_ROTATION_INTERVAL_MINUTES, next_library_index,
+        remember_thumbnail, rotation_period,
+    };
+    use std::collections::VecDeque;
     use std::path::PathBuf;
     use std::time::Duration;
 
@@ -1365,5 +1390,23 @@ mod tests {
         assert_eq!(next_library_index(&library, Some(&library[2])), Some(0));
         assert_eq!(next_library_index(&library, None), Some(0));
         assert_eq!(next_library_index(&library[..1], Some(&library[0])), None);
+    }
+
+    #[test]
+    fn thumbnail_cache_keeps_only_the_last_96_entries() {
+        let mut order = VecDeque::new();
+        for index in 0..MAX_CACHED_THUMBNAILS {
+            assert_eq!(
+                remember_thumbnail(&mut order, PathBuf::from(format!("{index}.png"))),
+                None
+            );
+        }
+
+        assert_eq!(
+            remember_thumbnail(&mut order, PathBuf::from("new.png")),
+            Some(PathBuf::from("0.png"))
+        );
+        assert_eq!(order.len(), MAX_CACHED_THUMBNAILS);
+        assert_eq!(order.front(), Some(&PathBuf::from("1.png")));
     }
 }
