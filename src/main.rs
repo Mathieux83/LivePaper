@@ -2,7 +2,9 @@ mod config;
 mod engine;
 mod gui;
 mod media;
+mod theme;
 mod thumbnail;
+mod tray;
 mod workerw;
 
 use clap::Parser;

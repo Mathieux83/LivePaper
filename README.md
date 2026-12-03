@@ -4,6 +4,8 @@ Fond d'écran vidéo ou image local pour Windows, basé sur mpv et egui.
 
 La bibliothèque affiche des miniatures d'images et la première frame des vidéos ; leur génération est asynchrone et le cache est conservé localement.
 
+Lorsque l'icône est disponible, fermer la fenêtre masque LivePaper dans la zone de notification sans arrêter le fond. Le menu de l'icône permet d'appliquer le fond sélectionné, de mettre en pause ou reprendre, de choisir un fond aléatoire, d'arrêter le fond ou de quitter en l'arrêtant.
+
 ## Prerequis
 
 - Rust 1.95 ou plus récent

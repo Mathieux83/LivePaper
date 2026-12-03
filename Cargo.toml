@@ -15,6 +15,7 @@ image = { version = "0.25.9", default-features = false, features = ["bmp", "gif"
 
 [target.'cfg(windows)'.dependencies]
 winapi = { version = "0.3.9", features = ["winuser", "wincon", "processenv", "winbase", "handleapi", "synchapi", "processthreadsapi", "winnt"] }
+tray-icon = { version = "0.28.0", default-features = false }
 
 [profile.release]
 opt-level = "z"

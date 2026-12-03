@@ -2,6 +2,7 @@ use crate::config::Config;
 use crate::engine::Engine;
 use crate::media::{self, EXTENSIONS};
 use crate::thumbnail::{self, ThumbnailRequest, ThumbnailResult};
+use crate::tray::{TrayCommand, TrayController};
 use eframe::egui::{self, Align, Color32, Layout, RichText, Stroke, vec2};
 use rand::RngExt;
 use std::collections::{HashMap, HashSet};
@@ -14,7 +15,7 @@ const BG: Color32 = Color32::from_rgb(17, 17, 24);
 const CARD: Color32 = Color32::from_rgb(28, 28, 40);
 const CARD_HOVER: Color32 = Color32::from_rgb(38, 38, 54);
 const BORDER: Color32 = Color32::from_rgb(52, 52, 72);
-const ACCENT: Color32 = Color32::from_rgb(99, 102, 241);
+const ACCENT: Color32 = crate::theme::ACCENT;
 const VIDEO: Color32 = Color32::from_rgb(56, 189, 248);
 const IMAGE: Color32 = Color32::from_rgb(74, 222, 128);
 const MUTED: Color32 = Color32::from_rgb(148, 148, 172);
@@ -39,27 +40,30 @@ struct App {
     thumbnails: HashMap<PathBuf, ThumbnailState>,
     thumbnail_requests: Sender<ThumbnailRequest>,
     thumbnail_results: Receiver<ThumbnailResult>,
+    tray: Option<TrayController>,
+    tray_commands: Receiver<TrayCommand>,
+    exit_requested: bool,
 }
 
 impl App {
+    fn selected_index(&self) -> Option<usize> {
+        self.config
+            .selected
+            .as_ref()
+            .and_then(|selected| self.config.library.iter().position(|path| path == selected))
+            .or(if self.config.library.is_empty() {
+                None
+            } else {
+                Some(0)
+            })
+    }
+
     fn play_pause(&mut self) {
         match self.engine.is_running() {
-            Ok(false) => {
-                let index = self
-                    .config
-                    .selected
-                    .as_ref()
-                    .and_then(|s| self.config.library.iter().position(|p| p == s))
-                    .or(if self.config.library.is_empty() {
-                        None
-                    } else {
-                        Some(0)
-                    });
-                match index {
-                    Some(i) => self.apply(i),
-                    None => self.status = "Bibliothèque vide".to_string(),
-                }
-            }
+            Ok(false) => match self.selected_index() {
+                Some(i) => self.apply(i),
+                None => self.status = "Bibliothèque vide".to_string(),
+            },
             Ok(true) => match self.engine.toggle_pause() {
                 Ok(()) => {
                     self.status = if self.engine.is_paused() {
@@ -74,7 +78,50 @@ impl App {
         }
     }
 
-    fn new() -> Self {
+    fn apply_selected(&mut self) {
+        match self.selected_index() {
+            Some(index) => self.apply(index),
+            None => self.status = "Bibliothèque vide".to_string(),
+        }
+    }
+
+    fn poll_tray_commands(&mut self, ctx: &egui::Context) {
+        while let Ok(command) = self.tray_commands.try_recv() {
+            match command {
+                TrayCommand::ShowWindow => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                }
+                TrayCommand::ApplySelected => self.apply_selected(),
+                TrayCommand::TogglePause => self.play_pause(),
+                TrayCommand::Random => self.random(),
+                TrayCommand::Stop => self.stop(),
+                TrayCommand::Quit => match self.engine.stop_all() {
+                    Ok(()) => {
+                        self.status = "Lecture arrêtée".to_string();
+                        self.exit_requested = true;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                    Err(error) => {
+                        self.status = error;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    }
+                },
+            }
+        }
+
+        if self.tray.is_some()
+            && !self.exit_requested
+            && ctx.input(|input| input.viewport().close_requested())
+        {
+            self.status = "Fenêtre masquée dans la zone de notification".to_string();
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
+    }
+
+    fn new(ctx: &egui::Context) -> Self {
         let (config, mut status) = match Config::load() {
             Ok(config) => (config, "Prêt".to_string()),
             Err(err) => (
@@ -104,6 +151,14 @@ impl App {
         {
             status = format!("{status} — Chargement des miniatures impossible : {err}");
         }
+        let (tray_sender, tray_commands) = mpsc::channel();
+        let tray = match TrayController::new(tray_sender, ctx.clone()) {
+            Ok(tray) => Some(tray),
+            Err(error) => {
+                status = format!("{status} — Icône de zone de notification indisponible : {error}");
+                None
+            }
+        };
         Self {
             config,
             engine,
@@ -112,6 +167,9 @@ impl App {
             thumbnails: HashMap::new(),
             thumbnail_requests,
             thumbnail_results,
+            tray,
+            tray_commands,
+            exit_requested: false,
         }
     }
 
@@ -299,6 +357,7 @@ fn apply_theme(ctx: &egui::Context) {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_tray_commands(ctx);
         self.poll_thumbnails(ctx);
         let dropped: Vec<PathBuf> = ctx.input(|i| {
             i.raw
@@ -543,7 +602,7 @@ pub fn run() {
         options,
         Box::new(|cc| {
             apply_theme(&cc.egui_ctx);
-            Ok(Box::new(App::new()))
+            Ok(Box::new(App::new(&cc.egui_ctx)))
         }),
     );
 
