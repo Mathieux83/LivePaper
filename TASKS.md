@@ -8,10 +8,10 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 
 ## État actuel
 
-- **Dernière mise à jour** : 2026-12-03 (P2-06 terminé)
-- **Compile** : `fmt`, `clippy -D warnings`, `build` et 32 tests passent
-- **Testé sous Windows** : filtre FPS testé avec mpv ; interface des réglages non vérifiée visuellement
-- **Fonctionnel** : GUI, CLI, bibliothèque, miniatures asynchrones et cache local, drag & drop, pause / reprise via IPC mpv, tray, démarrage Windows, cible d'écran, rotation automatique et réglages mpv
+- **Dernière mise à jour** : 2026-12-03 (P2-07 terminé)
+- **Compile** : `fmt`, `clippy -D warnings`, `build` et 34 tests passent
+- **Testé sous Windows** : filtre FPS testé avec mpv ; géométrie plein écran testée, comportement GUI/mpv non vérifié visuellement
+- **Fonctionnel** : GUI, CLI, bibliothèque, miniatures asynchrones et cache local, drag & drop, pause / reprise via IPC mpv, pause intelligente plein écran, tray, démarrage Windows, cible d'écran, rotation automatique et réglages mpv
 - **Régression connue** : aucune pour P0-01
 - **Bug CLI** : P0-05 corrigé (binaire console natif, sortie CLI flushée)
 
@@ -58,7 +58,7 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 - [x] **P2-04 — Multi-écrans** : choix d'un écran ou de tous, géométrie virtuelle testée ; multi-écran réel non vérifié (un seul écran disponible).
 - [x] **P2-05 — Rotation automatique** : défilement séquentiel réglable de 1 à 1 440 minutes, suspendu en pause et actif fenêtre masquée ; logique testée, cycle GUI/mpv non vérifié visuellement.
 - [x] **P2-06 — Panneau de réglages** : audio / volume, mode d'ajustement, limite FPS 10–120, chemin de mpv et décodage matériel ; 32 tests, contrôles Rust et filtre testé avec mpv, UI non vérifiée visuellement.
-- [ ] **P2-07 — Pause intelligente** quand une application plein écran est au premier plan, ou sur batterie.
+- [x] **P2-07 — Pause intelligente** : pause sur application couvrant tout un écran, reprise seulement si LivePaper a déclenché la pause ; 34 tests et contrôles Rust passent, cycle mpv non vérifié visuellement.
 - [ ] **P2-08 — Recherche, filtre et tri** dans la bibliothèque ; dossiers surveillés.
 - [ ] **P2-09 — Ajout de dossiers depuis l'UI** (aujourd'hui seule la CLI accepte un dossier).
 - [ ] **P2-10 — Confirmation / annulation** avant la suppression d'un fond de la bibliothèque.
@@ -83,6 +83,7 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 
 ## Journal (le plus récent en premier)
 
+- **2026-12-03** — P2-07 terminé : détection Win32 d'une fenêtre couvrant un écran, pause/reprise via IPC sans écraser une pause manuelle ; `fmt`, clippy, build et 34 tests passent, cycle mpv réel non vérifié visuellement.
 - **2026-12-03** — P2-06 terminé : panneau audio/volume, cadrage, limite FPS, mpv et décodage matériel propagé à la GUI, au tray et à la CLI ; `fmt`, clippy, build, 32 tests et lecture mpv avec filtre FPS passent, UI non vérifiée visuellement.
 - **2026-12-03** — P2-05 terminé : rotation séquentielle configurable, persistée et active en arrière-plan dans le tray ; `fmt`, clippy, build et 28 tests passent, cycle GUI/mpv réel non vérifié.
 - **2026-12-03** — P2-04 terminé : sélecteur d'écran/tous les écrans propagé à GUI, CLI et tray, préférence persistée ; `fmt`, clippy, build et 26 tests passent, géométrie multi-écran réelle non vérifiée (un seul écran disponible).

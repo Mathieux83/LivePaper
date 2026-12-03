@@ -24,6 +24,7 @@ static NEXT_PIPE_ID: AtomicUsize = AtomicUsize::new(0);
 pub struct Engine {
     child: Option<Child>,
     paused: bool,
+    smart_pause_owned: bool,
     pipe_id: String,
 }
 
@@ -32,6 +33,7 @@ impl Default for Engine {
         Self {
             child: None,
             paused: false,
+            smart_pause_owned: false,
             pipe_id: format!(
                 "{}-{}",
                 std::process::id(),
@@ -105,6 +107,7 @@ impl Engine {
 
         self.child = Some(child);
         self.paused = false;
+        self.smart_pause_owned = false;
 
         if let Err(err) = crate::workerw::attach_layered(&target, selected_display) {
             return match self.stop() {
@@ -135,6 +138,36 @@ impl Engine {
             return Err("mpv n'est plus en cours d'exécution".to_string());
         }
 
+        let next_paused = !self.read_pause_state()?;
+        self.set_pause_state(next_paused)?;
+        self.smart_pause_owned = false;
+        Ok(())
+    }
+
+    pub fn update_smart_pause(
+        &mut self,
+        fullscreen_foreground: bool,
+    ) -> Result<Option<bool>, String> {
+        if !self.is_running()? {
+            self.smart_pause_owned = false;
+            return Ok(None);
+        }
+        if !fullscreen_foreground && !self.smart_pause_owned {
+            return Ok(None);
+        }
+
+        let paused = self.read_pause_state()?;
+        let Some(next_paused) =
+            smart_pause_decision(fullscreen_foreground, paused, self.smart_pause_owned)
+        else {
+            return Ok(None);
+        };
+        self.set_pause_state(next_paused)?;
+        self.smart_pause_owned = next_paused;
+        Ok(Some(next_paused))
+    }
+
+    fn read_pause_state(&self) -> Result<bool, String> {
         let pipe_name = if self.child.is_some() {
             pipe_path(&self.pipe_id)
         } else {
@@ -151,13 +184,27 @@ impl Engine {
             .get("data")
             .and_then(serde_json::Value::as_bool)
             .ok_or_else(|| "mpv a renvoyé un état de pause invalide".to_string())?;
-        let next_paused = !paused;
+        Ok(paused)
+    }
+
+    fn set_pause_state(&mut self, paused: bool) -> Result<(), String> {
+        let pipe_name = if self.child.is_some() {
+            pipe_path(&self.pipe_id)
+        } else {
+            persisted_pipe_path().map_err(|err| format!("Canal IPC de mpv indisponible : {err}"))?
+        };
+        let pipe = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(pipe_name)
+            .map_err(|e| format!("Contrôle de mpv impossible : {e}"))?;
+        let mut pipe = BufReader::new(pipe);
         send_ipc_command(
             &mut pipe,
-            2,
-            serde_json::json!(["set_property", "pause", next_paused]),
+            1,
+            serde_json::json!(["set_property", "pause", paused]),
         )?;
-        self.paused = next_paused;
+        self.paused = paused;
         Ok(())
     }
 
@@ -194,6 +241,7 @@ impl Engine {
             }
         }
         self.paused = false;
+        self.smart_pause_owned = false;
         Ok(())
     }
 
@@ -222,6 +270,7 @@ impl Engine {
             .map_err(|e| format!("Impossible de mémoriser le PID de mpv : {e}"))?;
         self.child.take();
         self.paused = false;
+        self.smart_pause_owned = false;
         Ok(pid)
     }
 
@@ -231,6 +280,20 @@ impl Engine {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(err) => Err(format!("Arrêt de mpv impossible : {err}")),
         }
+    }
+}
+
+fn smart_pause_decision(
+    fullscreen_foreground: bool,
+    currently_paused: bool,
+    smart_pause_owned: bool,
+) -> Option<bool> {
+    if fullscreen_foreground && !currently_paused && !smart_pause_owned {
+        Some(true)
+    } else if !fullscreen_foreground && smart_pause_owned {
+        Some(false)
+    } else {
+        None
     }
 }
 
@@ -478,7 +541,7 @@ impl Drop for Engine {
 
 #[cfg(test)]
 mod tests {
-    use super::{Engine, mpv_args, parse_persisted_process, pipe_path};
+    use super::{Engine, mpv_args, parse_persisted_process, pipe_path, smart_pause_decision};
     use crate::config::{FitMode, MpvSettings};
     use std::fs;
     use std::path::Path;
@@ -584,6 +647,14 @@ mod tests {
 
         assert_ne!(first.pipe_id, second.pipe_id);
         assert_ne!(pipe_path(&first.pipe_id), pipe_path(&second.pipe_id));
+    }
+
+    #[test]
+    fn smart_pause_respects_manual_pause_and_only_resumes_its_own_pause() {
+        assert_eq!(smart_pause_decision(true, false, false), Some(true));
+        assert_eq!(smart_pause_decision(true, true, false), None);
+        assert_eq!(smart_pause_decision(false, true, true), Some(false));
+        assert_eq!(smart_pause_decision(false, true, false), None);
     }
 
     #[test]

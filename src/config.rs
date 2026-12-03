@@ -71,6 +71,7 @@ pub struct Config {
     pub mpv: Option<PathBuf>,
     pub display: Option<String>,
     pub rotation_interval_minutes: Option<u32>,
+    pub pause_on_fullscreen: bool,
     pub mpv_settings: MpvSettings,
 }
 
@@ -200,6 +201,7 @@ mod tests {
         assert!(config.mpv.is_none());
         assert!(config.display.is_none());
         assert!(config.rotation_interval_minutes.is_none());
+        assert!(!config.pause_on_fullscreen);
         assert_eq!(config.mpv_settings, MpvSettings::default());
     }
 
@@ -211,6 +213,7 @@ mod tests {
         assert!(defaults.mpv.is_none());
         assert!(defaults.display.is_none());
         assert!(defaults.rotation_interval_minutes.is_none());
+        assert!(!defaults.pause_on_fullscreen);
         assert_eq!(defaults.mpv_settings, MpvSettings::default());
 
         let config = Config {
@@ -219,6 +222,7 @@ mod tests {
             mpv: Some(PathBuf::from(r"tools\mpv.exe")),
             display: Some(r"\\.\DISPLAY2".to_string()),
             rotation_interval_minutes: Some(10),
+            pause_on_fullscreen: true,
             mpv_settings: MpvSettings {
                 audio_enabled: true,
                 volume: 45,
@@ -238,6 +242,7 @@ mod tests {
             deserialized.rotation_interval_minutes,
             config.rotation_interval_minutes
         );
+        assert_eq!(deserialized.pause_on_fullscreen, config.pause_on_fullscreen);
         assert_eq!(deserialized.mpv_settings, config.mpv_settings);
     }
 

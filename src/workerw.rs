@@ -3,9 +3,10 @@ use std::time::Duration;
 use winapi::shared::minwindef::{BOOL, FALSE, LPARAM, TRUE};
 use winapi::shared::windef::{HDC, HMONITOR, HWND, LPRECT, POINT};
 use winapi::um::winuser::{
-    EnumDisplayMonitors, EnumWindows, FindWindowExW, FindWindowW, GWL_EXSTYLE, GetMonitorInfoW,
-    GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId, LWA_ALPHA, MONITORINFOEXW,
-    MONITORINFOF_PRIMARY, SMTO_NORMAL, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+    EnumDisplayMonitors, EnumWindows, FindWindowExW, FindWindowW, GWL_EXSTYLE, GetForegroundWindow,
+    GetMonitorInfoW, GetWindowLongW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
+    IsWindowVisible, LWA_ALPHA, MONITOR_DEFAULTTONEAREST, MONITORINFOEXW, MONITORINFOF_PRIMARY,
+    MonitorFromWindow, SMTO_NORMAL, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
     SWP_SHOWWINDOW, ScreenToClient, SendMessageTimeoutW, SetForegroundWindow,
     SetLayeredWindowAttributes, SetWindowLongW, SetWindowPos, ShowWindow, WS_EX_LAYERED,
 };
@@ -129,6 +130,72 @@ pub fn available_displays() -> Result<Vec<DisplayInfo>, String> {
 
 pub fn validate_display(selected_display: Option<&str>) -> Result<(), String> {
     display_bounds(&available_displays()?, selected_display).map(|_| ())
+}
+
+pub fn fullscreen_foreground() -> Result<bool, String> {
+    // SAFETY: the foreground HWND and monitor are queried synchronously and
+    // all output pointers reference initialized local values.
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_null() || IsWindowVisible(hwnd) == 0 {
+            return Ok(false);
+        }
+
+        let mut process_id = 0;
+        if GetWindowThreadProcessId(hwnd, &mut process_id) == 0 {
+            return Err(format!(
+                "Impossible d'identifier la fenêtre active : {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        if process_id == std::process::id() {
+            return Ok(false);
+        }
+
+        let mut window_rect = std::mem::zeroed();
+        if GetWindowRect(hwnd, &mut window_rect) == 0 {
+            return Err(format!(
+                "Impossible de lire la fenêtre active : {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if monitor.is_null() {
+            return Err(format!(
+                "Impossible de trouver l'écran de la fenêtre active : {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        let mut monitor_info: MONITORINFOEXW = std::mem::zeroed();
+        monitor_info.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        if GetMonitorInfoW(monitor, (&mut monitor_info as *mut MONITORINFOEXW).cast()) == 0 {
+            return Err(format!(
+                "Impossible de lire l'écran de la fenêtre active : {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+
+        let window_rect = DisplayRect {
+            left: window_rect.left,
+            top: window_rect.top,
+            right: window_rect.right,
+            bottom: window_rect.bottom,
+        };
+        let monitor_rect = DisplayRect {
+            left: monitor_info.rcMonitor.left,
+            top: monitor_info.rcMonitor.top,
+            right: monitor_info.rcMonitor.right,
+            bottom: monitor_info.rcMonitor.bottom,
+        };
+        Ok(rect_covers_display(window_rect, monitor_rect))
+    }
+}
+
+fn rect_covers_display(window: DisplayRect, display: DisplayRect) -> bool {
+    window.left <= display.left + 1
+        && window.top <= display.top + 1
+        && window.right >= display.right - 1
+        && window.bottom >= display.bottom - 1
 }
 
 fn wide(value: &str) -> Vec<u16> {
@@ -347,7 +414,9 @@ unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
 
 #[cfg(test)]
 mod tests {
-    use super::{DisplayInfo, DisplayRect, available_displays, display_bounds};
+    use super::{
+        DisplayInfo, DisplayRect, available_displays, display_bounds, rect_covers_display,
+    };
 
     fn display(device: &str, rect: DisplayRect) -> DisplayInfo {
         DisplayInfo {
@@ -410,6 +479,34 @@ mod tests {
             displays[0].rect
         );
         assert!(display_bounds(&displays, Some(r"\\.\DISPLAY3")).is_err());
+    }
+
+    #[test]
+    fn fullscreen_detection_requires_covering_the_entire_display() {
+        let display = DisplayRect {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        };
+        assert!(rect_covers_display(
+            DisplayRect {
+                left: 1,
+                top: 0,
+                right: 1919,
+                bottom: 1080,
+            },
+            display
+        ));
+        assert!(!rect_covers_display(
+            DisplayRect {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1040,
+            },
+            display
+        ));
     }
 
     #[test]

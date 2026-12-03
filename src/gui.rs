@@ -24,6 +24,7 @@ const MUTED: Color32 = Color32::from_rgb(148, 148, 172);
 const DANGER: Color32 = Color32::from_rgb(248, 113, 113);
 const DEFAULT_ROTATION_INTERVAL_MINUTES: u32 = 5;
 const MAX_ROTATION_INTERVAL_MINUTES: u32 = 1440;
+const SMART_PAUSE_POLL_INTERVAL: Duration = Duration::from_secs(1);
 
 enum Action {
     Apply(usize),
@@ -47,6 +48,7 @@ struct App {
     thumbnail_results: Receiver<ThumbnailResult>,
     displays: Vec<crate::workerw::DisplayInfo>,
     next_rotation_at: Option<Instant>,
+    next_smart_pause_check: Instant,
     start_with_windows: bool,
     settings_open: bool,
     tray: Option<TrayController>,
@@ -111,6 +113,40 @@ impl App {
             Ok(_) => {}
             Err(error) => self.status = error,
         }
+    }
+
+    fn poll_smart_pause(&mut self, ctx: &egui::Context) {
+        let now = Instant::now();
+        if now < self.next_smart_pause_check {
+            return;
+        }
+        self.next_smart_pause_check = now + SMART_PAUSE_POLL_INTERVAL;
+
+        let fullscreen_foreground = if self.config.pause_on_fullscreen {
+            match crate::workerw::fullscreen_foreground() {
+                Ok(fullscreen) => fullscreen,
+                Err(error) => {
+                    self.status = format!("Pause intelligente indisponible : {error}");
+                    ctx.request_repaint_after(SMART_PAUSE_POLL_INTERVAL);
+                    return;
+                }
+            }
+        } else {
+            false
+        };
+
+        match self
+            .lock_engine()
+            .and_then(|mut engine| engine.update_smart_pause(fullscreen_foreground))
+        {
+            Ok(Some(true)) => {
+                self.status = "Pause automatique : application en plein écran".to_string();
+            }
+            Ok(Some(false)) => self.status = "Reprise automatique".to_string(),
+            Ok(None) => {}
+            Err(error) => self.status = format!("Pause intelligente impossible : {error}"),
+        }
+        ctx.request_repaint_after(SMART_PAUSE_POLL_INTERVAL);
     }
 
     fn play_pause(&mut self) {
@@ -251,6 +287,7 @@ impl App {
             thumbnail_results,
             displays,
             next_rotation_at,
+            next_smart_pause_check: Instant::now(),
             start_with_windows,
             settings_open: false,
             tray,
@@ -504,6 +541,7 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         } else {
             self.poll_rotation();
+            self.poll_smart_pause(ctx);
         }
         if self.window_hidden && !self.exit_requested.load(Ordering::Acquire) {
             ctx.request_repaint_after(Duration::from_millis(250));
@@ -543,6 +581,8 @@ impl eframe::App for App {
             .unwrap_or(DEFAULT_ROTATION_INTERVAL_MINUTES)
             .clamp(1, MAX_ROTATION_INTERVAL_MINUTES);
         let mut rotation_changed = false;
+        let mut pause_on_fullscreen = self.config.pause_on_fullscreen;
+        let mut pause_on_fullscreen_changed = false;
         let mut start_with_windows = self.start_with_windows;
         let mut autostart_changed = false;
         let mut settings_open = self.settings_open;
@@ -620,6 +660,15 @@ impl eframe::App for App {
                             .changed();
                     }
                 });
+                pause_on_fullscreen_changed |= ui
+                    .checkbox(
+                        &mut pause_on_fullscreen,
+                        "Pause si une application est en plein écran",
+                    )
+                    .on_hover_text(
+                        "Met en pause LivePaper lorsqu'une autre fenêtre couvre tout un écran.",
+                    )
+                    .changed();
                 if let Some(err) = &self.mpv_error {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(err).color(DANGER));
@@ -888,6 +937,14 @@ impl eframe::App for App {
                 }),
                 Err(error) => self.status = error,
             }
+        }
+        if pause_on_fullscreen_changed {
+            self.config.pause_on_fullscreen = pause_on_fullscreen;
+            self.save_config(if pause_on_fullscreen {
+                "Pause intelligente activée".to_string()
+            } else {
+                "Pause intelligente désactivée".to_string()
+            });
         }
 
         for path in visible_paths_without_thumbnails {

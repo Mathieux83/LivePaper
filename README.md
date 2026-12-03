@@ -14,6 +14,8 @@ La **Rotation automatique** fait défiler la bibliothèque dans l'ordre choisi, 
 
 Le panneau **Réglages mpv** permet d'activer l'audio et son volume, de choisir le cadrage (automatique, remplir, ajuster ou étirer), de limiter la cadence de sortie entre 10 et 120 FPS, de sélectionner `mpv.exe` et d'activer ou désactiver le décodage matériel. Les réglages par défaut conservent le comportement actuel : audio désactivé, images recadrées pour remplir l'écran, vidéos ajustées, limite FPS désactivée et décodage matériel automatique. La limite FPS filtre les images affichées, mais ne garantit pas une réduction équivalente du travail de décodage.
 
+L'option **Pause si une application est en plein écran** met automatiquement le fond en pause quand une autre fenêtre couvre entièrement un écran et reprend la lecture à sa fermeture ou lorsqu'elle quitte le plein écran. Elle respecte une pause manuelle déjà active.
+
 ## Prerequis
 
 - Rust 1.95 ou plus récent
