@@ -1,0 +1,102 @@
+# TASKS.md — LivePaper
+
+Tableau de bord du projet, **lu et mis à jour par l'agent** à chaque session.
+Règles d'utilisation : voir la section 7 de [`AGENTS.md`](./AGENTS.md).
+
+**Légende** : `[ ]` à faire · `[~]` en cours · `[x]` terminé · `[!]` bloqué
+Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin de leur priorité.
+
+## État actuel
+
+- **Dernière mise à jour** : 2026-12-03 (P1-03 à P1-09 terminés)
+- **Compile** : vérifié (`fmt`, `clippy -D warnings`, `build`, 16 tests)
+- **Testé sous Windows** : IPC mpv vérifiée localement ; nouveau sélecteur mpv non vérifié visuellement ; exécution CI distante en attente
+- **Fonctionnel** : GUI, CLI, bibliothèque, drag & drop, pause / reprise via IPC mpv (nouveau)
+- **Régression connue** : aucune pour P0-01
+- **Bug CLI** : P0-05 corrigé (binaire console natif, sortie CLI flushée)
+
+---
+
+## P0 — Bloquant (à traiter en premier)
+
+- [x] **P0-01 — Réparer la régression de l'UI dans `gui.rs`.** Compilation vérifiée ; test visuel sous Windows non effectué.
+  Dans `update()`, les boutons de la barre d'actions (Ajouter, Lecture / Pause, Aléatoire, Arrêter, statut) ont été collés **à l'intérieur de la boucle des cartes** et ont remplacé le contenu d'une carte (badge VIDÉO / IMAGE, nom, dossier, boutons Appliquer et Supprimer). Conséquences : plus de moyen d'appliquer ou de supprimer un fond depuis la liste, `action` n'est jamais renseigné, `name`, `folder`, `i`, `badge`, `is_video`, `Action`, `DANGER`, `VIDEO`, `IMAGE` deviennent du code mort.
+  À faire : restaurer le contenu d'origine des cartes ; déplacer le bouton **Lecture / Pause / Reprendre** dans la barre d'actions du bas (une seule barre, sans doublon) ; garder le bouton Arrêter désactivé quand rien ne tourne ; zéro warning.
+  Critère : chaque carte montre badge, nom, dossier, Appliquer / Actif, Supprimer ; la barre du bas contient Ajouter, Lecture-Pause, Aléatoire, Arrêter et le statut.
+
+- [x] **P0-02 — Fond d'écran perdu en mode CLI.** Implémenté avec PID persistant ; compilation vérifiée, comportement mpv non testé sous Windows.
+  Dans `run_cli` (`main.rs`), l'`Engine` est détruit à la fin du bloc et son `Drop` appelle `stop()`, ce qui tue mpv immédiatement : `--set`, `--random` et `--apply-last` ne laissent probablement rien à l'écran. Choisir un modèle (processus mpv détaché qui survit à la CLI, avec PID mémorisé dans un fichier d'état) et l'implémenter. Adapter `--stop` en conséquence (voir P1-01).
+
+- [x] **P0-03 — Unifier le nom du projet.** Titres et documentation renommés LivePaper ; configuration et PID migrés par copie depuis `%APPDATA%\LocalWallpaper`, sans supprimer les originaux.
+  Le dépôt s'appelle LivePaper mais `README.md`, le titre de la fenêtre, le titre dans l'UI et le dossier de config (`%APPDATA%\LocalWallpaper`) disent « LocalWallpaper ». Choisir un nom, l'appliquer partout et **migrer** l'ancien dossier de config sans perte.
+
+- [x] **P0-05 — Corriger l'affichage CLI sous Windows.** Le binaire est natif console, les sorties sont flushées et `--list`/`--stop` retournent correctement au terminal. Vérifié dans PowerShell Windows.
+
+- [x] **P0-04 — Réparer `engine.rs` (code dupliqué qui ne compilait pas).** Corrigé dans le commit `3b6a368` : bloc dupliqué supprimé, erreur d'`attach_layered` propagée. *Compilation non revérifiée.*
+
+- [x] **P0-06 — Corriger l'erreur de lancement mpv 50 depuis l'interface.** Flux standards de mpv isolés et repli `DETACHED_PROCESS` ajouté pour l'erreur 50 ; le démarrage GUI réel n'a pas reproduit l'erreur et reste à confirmer par l'utilisateur.
+
+- [x] **P0-07 — Remplir l'écran avec les images sans bandes noires.** `--panscan=1` recadre proportionnellement les images fixes ; la fenêtre mpv est dimensionnée à toute la zone bureau dans les deux structures Windows. Fonctionnement visuel confirmé par l'utilisateur.
+
+## P1 — Fiabilité
+
+- [x] **P1-01 — Arrêt ciblé de mpv.** Réalisé avec P0-02 : `--stop` cible uniquement le PID mémorisé par LivePaper ; exécution mpv non testée sous Windows.
+- [x] **P1-02 — Erreurs visibles.** Les échecs de sauvegarde sont affichés en GUI et sur stderr en CLI ; les erreurs Engine d'application, vérification et arrêt remontent au statut ou stderr. `fmt`, clippy, build et 4 tests passent ; les échecs d'E/S n'ont pas été provoqués artificiellement.
+- [x] **P1-03 — Centraliser les types de médias.** `is_media`, `is_video` et les extensions sont regroupés dans `media.rs`, utilisé par le CLI et l'UI ; `fmt`, clippy, build et les 4 tests existants passent.
+- [x] **P1-04 — Tests unitaires.** Tests ciblés sur les défauts/sérialisation/chemins de `Config`, `collect` récursif, `resolve_target` et les types média ; `clippy`, build et 10 tests passent.
+- [x] **P1-05 — CI GitHub Actions** (`windows-latest`) : workflow Rust 1.95 pour `fmt`, `clippy -D warnings`, build et test ; commandes validées localement, exécution GitHub à confirmer.
+- [x] **P1-06 — Détection de mpv absent ou incompatible** au démarrage : diagnostic, choix de `mpv.exe` et lien officiel ajoutés ; compilation et tests validés, UI non vérifiée visuellement dans cette étape.
+- [x] **P1-07 — Robustesse de la pause.** L'état est relu via IPC et les processus terminés sont détectés ; le pipe est propre à chaque Engine, son identifiant est persisté et l'ancien format PID reste pris en charge. IPC mpv vérifiée localement.
+- [x] **P1-08 — Config sûre.** Sauvegarde `.bak` avant écriture, config corrompue préservée avec erreur explicite et champs serde manquants par défaut ; tests dédiés passent.
+- [x] **P1-09 — Cohérence des versions.** `README.md` et `Cargo.toml` déclarent tous deux Rust 1.95 ou plus récent.
+
+## P2 — Fonctionnalités et UX
+
+- [ ] **P2-01 — Miniatures** dans la bibliothèque (image directe, première frame pour les vidéos), chargées de façon asynchrone et mises en cache.
+- [ ] **P2-02 — Icône de zone de notification** (tray) : appliquer / pause / arrêter / aléatoire sans ouvrir la fenêtre ; fermer la fenêtre sans tuer le fond.
+- [ ] **P2-03 — Démarrage automatique avec Windows** (option) équivalant à `--apply-last`.
+- [ ] **P2-04 — Multi-écrans** : choix de l'écran cible ou même fond partout.
+- [ ] **P2-05 — Rotation automatique** à intervalle configurable.
+- [ ] **P2-06 — Panneau de réglages** : audio / volume, mode d'ajustement (remplir / ajuster / étirer), limite de FPS, chemin de mpv, `hwdec`.
+- [ ] **P2-07 — Pause intelligente** quand une application plein écran est au premier plan, ou sur batterie.
+- [ ] **P2-08 — Recherche, filtre et tri** dans la bibliothèque ; dossiers surveillés.
+- [ ] **P2-09 — Ajout de dossiers depuis l'UI** (aujourd'hui seule la CLI accepte un dossier).
+- [ ] **P2-10 — Confirmation / annulation** avant la suppression d'un fond de la bibliothèque.
+- [ ] **P2-11 — Raccourcis clavier** pour les actions principales.
+- [ ] **P2-12 - Executer en fond.** Le projet doit pas se fermer mais se réduire dans la barre des taches pour qu'il puisse continuer a fonctionner et que le mpv continue de tourner avec le fond actuel.
+
+## P3 — Finition
+
+- [ ] **P3-01 — README à jour** : nom, captures d'écran, installation de mpv, exemples CLI, dépannage. Corriger la mention « native-windows-gui » (le projet utilise egui).
+- [ ] **P3-02 — Supprimer ou régénérer `Structure.md`** (contient un chemin local personnel) ; ajouter `.gitignore` utile.
+- [ ] **P3-03 — Icône d'application** et métadonnées de l'exécutable Windows (`winres` / `embed-resource`).
+- [ ] **P3-04 — Releases GitHub** : archive portable ou installeur.
+- [ ] **P3-05 — Internationalisation** (français par défaut, anglais en option).
+
+---
+
+## Notes techniques à conserver
+
+- mpv est lancé avec `--wid=<HWND Progman ou WorkerW>`, `--no-config`, `--input-ipc-server=\\.\pipe\livepaper-mpv`.
+- Le contrôle (pause) passe par ce named pipe ; un seul mpv à la fois pour l'instant.
+- `mpv.net` est volontairement refusé : utiliser le mpv officiel.
+- Windows 11 24H2+ : les icônes restent sous Progman (`SHELLDLL_DefView`), mpv est placé juste derrière.
+
+## Journal (le plus récent en premier)
+
+- **2026-12-03** — P1-09 terminé : vérification de la cohérence Rust 1.95 entre `Cargo.toml` et `README.md` ; la documentation était déjà à jour.
+- **2026-12-03** — P1-08 terminé : sauvegarde `.bak`, préservation et signalement des configs corrompues, valeurs serde par défaut ; 15 tests, clippy et build passent.
+- **2026-12-03** — P1-07 terminé : pause synchronisée avec `get_property`, réponses IPC corrélées malgré les événements mpv, processus détachés vérifiés et pipes uniques ; protocole vérifié contre mpv local, 13 tests passent.
+- **2026-12-03** — P1-06 terminé : diagnostic mpv au démarrage, bouton de sélection et lien officiel ; `fmt`, clippy, build et 11 tests passent, sélecteur GUI non vérifié visuellement.
+- **2026-12-03** — P1-05 terminé : workflow GitHub Actions Windows avec Rust 1.95 et les contrôles requis ; exécution CI distante en attente.
+- **2026-12-03** — P1-04 terminé : ajout de tests Config, chemins mpv, collecte récursive, résolution de cible et types média ; 10 tests passent avec clippy et build.
+- **2026-12-03** — P1-03 terminé : centralisation des extensions et de `is_media` / `is_video` dans `media.rs`; `fmt`, clippy, build et 4 tests passent.
+- **2026-12-03** — P1-02 terminé : erreurs de sauvegarde config et opérations Engine remontées au statut GUI ou stderr CLI ; `fmt`, clippy, build et 4 tests passent. Les scénarios d'échec d'E/S ne sont pas simulés.
+- **2026-12-03** — P0-07 complété après retour utilisateur : la fenêtre mpv est ajustée à la zone cliente du bureau sur WorkerW classique et Progman/SHELLDLL ; `fmt`, clippy, build, 4 tests et release passent. Visuel non vérifié dans cette session.
+- **2026-12-03** — P0-07 : ajout de `--panscan=1` uniquement pour les images fixes afin de remplir l'écran sans les déformer ; vidéos inchangées. Tests ciblés, mpv image et release passent ; l'affichage visuel final reste à confirmer.
+- **2026-12-03** — P0-06 : après confirmation que seul le lancement GUI échoue, les flux de mpv sont redirigés vers `NUL` et le code retente en `DETACHED_PROCESS` sur erreur Windows 50 ; les deux modes ont été testés sur Windows, mais le clic Play complet n'a pas reproduit le problème. `fmt`, `clippy`, build, tests et build release passent.
+- **2026-12-03** — P0-03 corrigé : identité LivePaper unifiée dans l'UI et le README ; configuration et PID copiés vers `%APPDATA%\LivePaper` sans supprimer les anciens fichiers ; tests de migration, `fmt`, `clippy -D warnings`, `build` et `test` passent. P1-01 est aussi satisfait par le ciblage PID de P0-02. Prochaine tâche : P1-02.
+- **2026-12-03** — P0-05 corrigé : suppression du sous-système GUI Windows pour garder une console CLI fiable, flush explicite de stdout/stderr et libération de la console pour l'interface GUI ; `--list` et `--stop` vérifiés dans PowerShell Windows.
+- **2026-12-03** — P0-02 corrigé : les lancements CLI détachent mpv, mémorisent son PID dans `livepaper.pid` et `--stop` termine uniquement ce PID ; erreurs de configuration visibles. `cargo fmt`, `clippy -D warnings`, `build` et `test` passent. Runtime mpv non testé sous Windows.
+- **2026-12-03** — P0-01 corrigé : contenu restauré dans chaque carte, barres d'actions séparées, Arrêter désactivé hors lecture ; `cargo fmt`, `clippy -D warnings`, `build` et `test` passent. UI non vérifiée visuellement sous Windows. Prochaine tâche : P0-02.
+- **2026-12-03** — Analyse du commit `3b6a368` : `engine.rs` réparé (P0-04) et pause / reprise via IPC ajoutée. Régression d'UI détectée dans `gui.rs` (P0-01). Rust minimum passé à 1.95 (P1-09). Non compilé, non testé sous Windows. Prochaine tâche : P0-01.

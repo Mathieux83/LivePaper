@@ -1,11 +1,13 @@
-# LocalWallpaper
+# LivePaper
 
-Fond d'ecran video/image local pour Windows, base sur mpv et native-windows-gui.
+Fond d'écran vidéo ou image local pour Windows, basé sur mpv et egui.
 
 ## Prerequis
 
-- Rust 1.85 ou plus recent
+- Rust 1.95 ou plus récent
 - `mpv.exe` place a cote du binaire final, ou chemin absolu dans `config.json`
+
+Si `mpv.exe` est absent ou incompatible, l'interface affiche un diagnostic, permet de choisir l'exécutable et propose le lien officiel d'installation.
 
 ## Compilation
 
@@ -28,9 +30,14 @@ livepaper.exe --stop
 
 Sans argument, l'interface graphique se lance.
 
+Les images qui ne correspondent pas au format de l'écran sont agrandies proportionnellement pour le remplir ; les bords excédentaires sont recadrés plutôt que remplacés par des bandes noires.
+
 ## Configuration
 
-`%APPDATA%\LocalWallpaper\config.json`
+`%APPDATA%\LivePaper\config.json`
+
+Au premier lancement, l'ancienne configuration située dans `%APPDATA%\LocalWallpaper` est copiée vers le nouveau dossier, sans supprimer les fichiers d'origine.
+Chaque sauvegarde conserve la version précédente dans `config.json.bak`. Une configuration JSON invalide est préservée et signalée au lieu d'être remplacée silencieusement.
 
 ```json
 {
