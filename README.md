@@ -20,6 +20,8 @@ La bibliothèque permet de rechercher par nom ou chemin, de filtrer par type et 
 
 La suppression d'un fond demande confirmation et ne supprime que son entrée dans la bibliothèque ; le fichier original reste sur le disque.
 
+Raccourcis clavier (hors saisie de texte) : **Ctrl+O** ajoute des fichiers, **Ctrl+Maj+O** ajoute un dossier surveillé, **Ctrl+Espace** met en pause ou reprend, **Ctrl+R** applique un fond aléatoire, **Ctrl+S** arrête la lecture et **Ctrl+Entrée** applique le fond sélectionné. **Ctrl+F** place le curseur dans la recherche.
+
 ## Prerequis
 
 - Rust 1.95 ou plus récent

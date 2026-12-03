@@ -673,19 +673,42 @@ impl eframe::App for App {
                 (true, false)
             }
         };
+        let shortcuts_enabled = !ctx.wants_keyboard_input()
+            && !self.settings_open
+            && !self.watched_folders_open
+            && self.pending_removal.is_none();
+        let (control, shift, key_f, key_o, key_space, key_r, key_s, key_enter) =
+            ctx.input(|input| {
+                (
+                    input.modifiers.ctrl,
+                    input.modifiers.shift,
+                    input.key_pressed(egui::Key::F),
+                    input.key_pressed(egui::Key::O),
+                    input.key_pressed(egui::Key::Space),
+                    input.key_pressed(egui::Key::R),
+                    input.key_pressed(egui::Key::S),
+                    input.key_pressed(egui::Key::Enter),
+                )
+            });
+        let focus_search = control
+            && key_f
+            && !self.settings_open
+            && !self.watched_folders_open
+            && self.pending_removal.is_none();
         let visible_items = library::filtered_library(
             &self.config.library,
             &self.search_query,
             self.media_filter,
             self.library_sort,
         );
-        let mut want_toggle = false;
+        let mut want_toggle = shortcuts_enabled && control && key_space;
         let mut action: Option<Action> = None;
-        let mut want_add = false;
-        let mut want_add_folder = false;
+        let mut want_add = shortcuts_enabled && control && key_o && !shift;
+        let mut want_add_folder = shortcuts_enabled && control && shift && key_o;
         let mut want_choose_mpv = false;
-        let mut want_random = false;
-        let mut want_stop = false;
+        let mut want_random = shortcuts_enabled && control && key_r;
+        let mut want_stop = shortcuts_enabled && control && key_s;
+        let want_apply = shortcuts_enabled && control && key_enter;
         let mut selected_display = self.config.display.clone();
         let mut display_changed = false;
         let mut rotation_enabled = self.config.rotation_interval_minutes.is_some();
@@ -792,11 +815,14 @@ impl eframe::App for App {
                     )
                     .changed();
                 ui.horizontal(|ui| {
-                    ui.add(
+                    let search_response = ui.add(
                         egui::TextEdit::singleline(&mut search_query)
                             .desired_width(160.0)
-                            .hint_text("Rechercher un fond"),
+                            .hint_text("Rechercher (Ctrl+F)"),
                     );
+                    if focus_search {
+                        search_response.request_focus();
+                    }
                     egui::ComboBox::from_id_salt("library-media-filter")
                         .selected_text(media_filter.label())
                         .show_ui(ui, |ui| {
@@ -922,6 +948,9 @@ impl eframe::App for App {
                                                     if active { "Actif" } else { "Appliquer" };
                                                 if ui
                                                     .add_enabled(!active, egui::Button::new(label))
+                                                    .on_hover_text(
+                                                        "Ctrl+Entrée applique le fond sélectionné.",
+                                                    )
                                                     .clicked()
                                                 {
                                                     action = Some(Action::Apply(path.clone()));
@@ -956,7 +985,9 @@ impl eframe::App for App {
                                 ui.close();
                             }
                         },
-                    );
+                    )
+                    .response
+                    .on_hover_text("Ctrl+O : fichiers · Ctrl+Maj+O : dossier surveillé");
                     let toggle_label = if !running {
                         "Lecture"
                     } else if paused {
@@ -966,12 +997,14 @@ impl eframe::App for App {
                     };
                     if ui
                         .add(egui::Button::new(toggle_label).min_size(vec2(120.0, 42.0)))
+                        .on_hover_text("Ctrl+Espace")
                         .clicked()
                     {
                         want_toggle = true;
                     }
                     if ui
                         .add(egui::Button::new("Aléatoire").min_size(vec2(120.0, 42.0)))
+                        .on_hover_text("Ctrl+R")
                         .clicked()
                     {
                         want_random = true;
@@ -981,6 +1014,7 @@ impl eframe::App for App {
                             running,
                             egui::Button::new("Arrêter").min_size(vec2(120.0, 42.0)),
                         )
+                        .on_hover_text("Ctrl+S")
                         .clicked()
                     {
                         want_stop = true;
@@ -1206,6 +1240,18 @@ impl eframe::App for App {
         }
         if want_random {
             self.random();
+        }
+        if want_apply {
+            if let Some(path) = self
+                .config
+                .selected
+                .clone()
+                .filter(|path| self.config.library.contains(path))
+            {
+                self.apply(path);
+            } else {
+                self.status = "Aucun fond sélectionné à appliquer".to_string();
+            }
         }
         if want_stop {
             self.stop();

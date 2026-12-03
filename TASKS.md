@@ -8,9 +8,9 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 
 ## État actuel
 
-- **Dernière mise à jour** : 2026-12-03 (P2-10 terminé)
+- **Dernière mise à jour** : 2026-12-03 (P2-11 terminé)
 - **Compile** : `fmt`, `clippy -D warnings`, `build` et 37 tests passent
-- **Testé sous Windows** : filtre FPS testé avec mpv ; géométrie plein écran testée, cycle pause et UI de bibliothèque non vérifiés visuellement
+- **Testé sous Windows** : filtre FPS testé avec mpv ; géométrie plein écran testée, cycles mpv et UI bibliothèque/raccourcis non vérifiés visuellement
 - **Fonctionnel** : GUI, CLI, bibliothèque avec recherche/filtres/tri et dossiers surveillés, miniatures asynchrones et cache local, drag & drop, pause / reprise via IPC mpv, pause intelligente plein écran, tray, démarrage Windows, cible d'écran, rotation automatique et réglages mpv
 - **Régression connue** : aucune pour P0-01
 - **Bug CLI** : P0-05 corrigé (binaire console natif, sortie CLI flushée)
@@ -62,7 +62,7 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 - [x] **P2-08 — Recherche, filtre et tri** par nom/chemin et type de média ; scan récursif des dossiers surveillés en arrière-plan toutes les 30 secondes ; 37 tests et contrôles Rust passent, UI non vérifiée visuellement.
 - [x] **P2-09 — Ajout de dossiers depuis l'UI** : import récursif non bloquant et gestion de la liste des dossiers surveillés ; 37 tests et contrôles Rust passent, UI non vérifiée visuellement.
 - [x] **P2-10 — Confirmation / annulation** : retrait de la bibliothèque après confirmation ; fichier source conservé ; 37 tests et contrôles Rust passent, UI non vérifiée visuellement.
-- [ ] **P2-11 — Raccourcis clavier** pour les actions principales.
+- [x] **P2-11 — Raccourcis clavier** : ajout de médias, pause/reprise, aléatoire, arrêt, application de la sélection et focus recherche ; désactivés pendant la saisie de texte ; 37 tests et contrôles Rust passent, UI non vérifiée visuellement.
 
 ## P3 — Finition
 
@@ -84,6 +84,9 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 
 ## Journal (le plus récent en premier)
 
+- **2026-12-03** — P2-11 terminé : raccourcis Ctrl+O, Ctrl+Maj+O, Ctrl+Espace, Ctrl+R, Ctrl+S, Ctrl+Entrée et Ctrl+F ; les actions ne capturent pas la saisie texte ; `fmt`, clippy, build et 37 tests passent, UI non vérifiée visuellement.
+- **2026-12-03** — P2-10 terminé : dialogue de confirmation/annulation avant le retrait d'un fond, sans suppression du fichier source ; `fmt`, clippy, build et 37 tests passent, UI non vérifiée visuellement.
+- **2026-12-03** — P2-08/P2-09 terminés : recherche, filtres, tri, ajout récursif de dossiers surveillés et rafraîchissement asynchrone ; `fmt`, clippy, build et 37 tests passent, UI non vérifiée visuellement.
 - **2026-12-03** — P2-07 terminé : détection Win32 d'une fenêtre couvrant un écran, pause/reprise via IPC sans écraser une pause manuelle ; `fmt`, clippy, build et 34 tests passent, cycle mpv réel non vérifié visuellement.
 - **2026-12-03** — P2-06 terminé : panneau audio/volume, cadrage, limite FPS, mpv et décodage matériel propagé à la GUI, au tray et à la CLI ; `fmt`, clippy, build, 32 tests et lecture mpv avec filtre FPS passent, UI non vérifiée visuellement.
 - **2026-12-03** — P2-05 terminé : rotation séquentielle configurable, persistée et active en arrière-plan dans le tray ; `fmt`, clippy, build et 28 tests passent, cycle GUI/mpv réel non vérifié.
