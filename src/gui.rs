@@ -674,6 +674,7 @@ fn repaint_if_visible(ctx: &egui::Context, ui_hidden: &AtomicBool) {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         crate::diag::bump(&crate::diag::UPDATE_CALLS);
+        crate::diag::record_frame_start(ctx);
         crate::diag::WINDOW_HIDDEN.store(self.window_hidden, Ordering::Relaxed);
         crate::diag::HIDE_PENDING.store(self.hide_window_pending, Ordering::Relaxed);
         crate::diag::WINDOW_MINIMIZED.store(
@@ -687,6 +688,7 @@ impl eframe::App for App {
         self.poll_watched_folders();
         if self.window_hidden && !self.exit_requested.load(Ordering::Acquire) {
             crate::diag::bump(&crate::diag::UPDATE_EARLY_RETURNS);
+            crate::diag::record_frame_end(ctx);
             return;
         }
         self.poll_thumbnails(ctx);
@@ -1301,6 +1303,7 @@ impl eframe::App for App {
         if want_toggle {
             self.play_pause();
         }
+        crate::diag::record_frame_end(ctx);
     }
 }
 

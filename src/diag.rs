@@ -27,6 +27,41 @@ pub static TRAY_UPDATES_DRAINED: AtomicU64 = AtomicU64::new(0);
 pub static WINDOW_HIDDEN: AtomicBool = AtomicBool::new(false);
 pub static HIDE_PENDING: AtomicBool = AtomicBool::new(false);
 pub static WINDOW_MINIMIZED: AtomicBool = AtomicBool::new(false);
+pub static LAST_HAS_REPAINT: AtomicBool = AtomicBool::new(false);
+pub static WINDOW_FOCUSED: AtomicBool = AtomicBool::new(false);
+
+fn last_causes() -> &'static std::sync::Mutex<String> {
+    static CAUSES: OnceLock<std::sync::Mutex<String>> = OnceLock::new();
+    CAUSES.get_or_init(|| std::sync::Mutex::new(String::new()))
+}
+
+/// Enregistre les causes de repaint de la frame précédente (fichier:ligne).
+pub fn record_frame_start(ctx: &eframe::egui::Context) {
+    if !enabled() {
+        return;
+    }
+    let causes: Vec<String> = ctx
+        .repaint_causes()
+        .iter()
+        .map(|cause| format!("{}:{}", cause.file, cause.line))
+        .collect();
+    if let Ok(mut stored) = last_causes().lock() {
+        *stored = causes.join(",");
+        stored.truncate(240);
+    }
+}
+
+/// Enregistre si la frame courante a demandé un repaint, et le focus.
+pub fn record_frame_end(ctx: &eframe::egui::Context) {
+    if !enabled() {
+        return;
+    }
+    LAST_HAS_REPAINT.store(ctx.has_requested_repaint(), Ordering::Relaxed);
+    WINDOW_FOCUSED.store(
+        ctx.input(|input| input.viewport().focused.unwrap_or(false)),
+        Ordering::Relaxed,
+    );
+}
 
 pub fn enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
@@ -76,7 +111,7 @@ pub fn spawn_logger(ui_hidden: Arc<AtomicBool>) {
                 }
                 previous = current;
                 let line = format!(
-                    "update={} early={} repaint_req={} wake_thumb={} wake_watch={} wake_behav={} thumb_jobs={} behav_iters={} ipc={} scans={} tray_updates={} ui_hidden={} window_hidden={} hide_pending={} minimized={}\n",
+                    "update={} early={} repaint_req={} wake_thumb={} wake_watch={} wake_behav={} thumb_jobs={} behav_iters={} ipc={} scans={} tray_updates={} ui_hidden={} window_hidden={} hide_pending={} minimized={} has_repaint={} focused={} causes={}\n",
                     deltas[0],
                     deltas[1],
                     deltas[2],
@@ -92,6 +127,12 @@ pub fn spawn_logger(ui_hidden: Arc<AtomicBool>) {
                     WINDOW_HIDDEN.load(Ordering::Acquire),
                     HIDE_PENDING.load(Ordering::Acquire),
                     WINDOW_MINIMIZED.load(Ordering::Acquire),
+                    LAST_HAS_REPAINT.load(Ordering::Acquire),
+                    WINDOW_FOCUSED.load(Ordering::Acquire),
+                    last_causes()
+                        .lock()
+                        .map(|causes| causes.clone())
+                        .unwrap_or_default(),
                 );
                 if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) {
                     let _ = file.write_all(line.as_bytes());
