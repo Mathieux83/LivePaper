@@ -166,6 +166,7 @@ pub fn start_folder_watcher(
                     continue;
                 }
                 for folder in &folders {
+                    crate::diag::bump(&crate::diag::WATCHER_SCANS);
                     let result = collect_media(folder).map_err(|error| {
                         format!(
                             "Analyse du dossier {} impossible : {error}",

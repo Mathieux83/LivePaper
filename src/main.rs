@@ -1,5 +1,6 @@
 mod autostart;
 mod config;
+mod diag;
 mod engine;
 mod gui;
 mod library;

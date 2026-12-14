@@ -36,6 +36,7 @@ pub fn run_worker(
     wake_ui: impl Fn() + Send + Sync + 'static,
 ) {
     while let Ok(request) = requests.recv() {
+        crate::diag::bump(&crate::diag::THUMBNAIL_JOBS);
         let result = load_thumbnail(&request.path, &request.mpv_path, &cache_directory());
         if results
             .send(ThumbnailResult {

@@ -43,6 +43,14 @@ function Get-ModuleName([int64]$Address, $Modules) {
 $modules = @()
 try { $modules = @($app.Modules) } catch { $modules = @() }
 
+# ProcessThread.StartAddress vaut souvent 0 ; Win32_Thread donne l'adresse reelle.
+$startById = @{}
+try {
+    Get-CimInstance Win32_Thread -Filter "ProcessHandle=$($app.Id)" | ForEach-Object {
+        $startById[[int]$_.Handle] = [int64]$_.StartAddress
+    }
+} catch { $startById = @{} }
+
 $before = @{}
 foreach ($thread in $app.Threads) {
     $before[$thread.Id] = $thread.TotalProcessorTime.TotalSeconds
@@ -60,6 +68,7 @@ Write-Host ("Processus : {0} s CPU sur {1} s = {2}% ({3} coeurs logiques)" -f [m
 $rows = foreach ($thread in $app.Threads) {
     $start = 0
     try { $start = $thread.StartAddress.ToInt64() } catch { $start = 0 }
+    if ($start -eq 0 -and $startById.ContainsKey($thread.Id)) { $start = $startById[$thread.Id] }
     $delta = 0.0
     if ($before.ContainsKey($thread.Id)) {
         $delta = $thread.TotalProcessorTime.TotalSeconds - $before[$thread.Id]

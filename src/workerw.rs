@@ -548,6 +548,7 @@ pub fn spawn_behavior_worker(
             let mut last_rotation_media = None;
             loop {
                 std::thread::sleep(BEHAVIOR_POLL_INTERVAL);
+                crate::diag::bump(&crate::diag::BEHAVIOUR_ITERS);
                 // Ne clone le chemin du fond que lorsqu'il a changé : ce
                 // sondage tourne chaque seconde, même en tray.
                 let (fullscreen, maximized, rotation, media_changed, rotation_media) =

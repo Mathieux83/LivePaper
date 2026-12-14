@@ -131,6 +131,7 @@ impl App {
 
     fn poll_tray_updates(&mut self, ctx: &egui::Context) {
         while let Ok(update) = self.tray_updates.try_recv() {
+            crate::diag::bump(&crate::diag::TRAY_UPDATES_DRAINED);
             match update {
                 TrayUpdate::ShowWindow => {
                     self.window_hidden = false;
@@ -237,6 +238,7 @@ impl App {
             .name("livepaper-thumbnails".to_string())
             .spawn(move || {
                 thumbnail::run_worker(request_receiver, result_sender, move || {
+                    crate::diag::bump(&crate::diag::WAKE_THUMBNAIL);
                     repaint_if_visible(&thumbnail_ctx, &thumbnail_hidden);
                 })
             })
@@ -247,6 +249,7 @@ impl App {
         let watcher_hidden = ui_hidden.clone();
         let (watch_folder_requests, watch_results) =
             match library::start_folder_watcher(move || {
+                crate::diag::bump(&crate::diag::WAKE_WATCHER);
                 repaint_if_visible(&watcher_ctx, &watcher_hidden);
             }) {
                 Ok((requests, results)) => {
@@ -286,8 +289,12 @@ impl App {
             engine.clone(),
             behavior.clone(),
             tray_update_sender.clone(),
-            move || repaint_if_visible(&behavior_ctx, &behavior_hidden),
+            move || {
+                crate::diag::bump(&crate::diag::WAKE_BEHAVIOUR);
+                repaint_if_visible(&behavior_ctx, &behavior_hidden);
+            },
         );
+        crate::diag::spawn_logger(ui_hidden.clone());
         let tray = match TrayController::new(
             tray_update_sender,
             ctx.clone(),
@@ -659,18 +666,23 @@ fn apply_theme(ctx: &egui::Context) {
 
 fn repaint_if_visible(ctx: &egui::Context, ui_hidden: &AtomicBool) {
     if !ui_hidden.load(Ordering::Acquire) {
+        crate::diag::bump(&crate::diag::REPAINT_REQUESTED);
         ctx.request_repaint();
     }
 }
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        crate::diag::bump(&crate::diag::UPDATE_CALLS);
+        crate::diag::WINDOW_HIDDEN.store(self.window_hidden, Ordering::Relaxed);
+        crate::diag::HIDE_PENDING.store(self.hide_window_pending, Ordering::Relaxed);
         self.poll_tray_updates(ctx);
         if self.exit_requested.load(Ordering::Acquire) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         self.poll_watched_folders();
         if self.window_hidden && !self.exit_requested.load(Ordering::Acquire) {
+            crate::diag::bump(&crate::diag::UPDATE_EARLY_RETURNS);
             return;
         }
         self.poll_thumbnails(ctx);

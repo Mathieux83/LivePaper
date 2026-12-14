@@ -409,6 +409,7 @@ fn send_ipc_command(
     request_id: u64,
     command: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
+    crate::diag::bump(&crate::diag::IPC_COMMANDS);
     let message = serde_json::json!({
         "command": command,
         "request_id": request_id
