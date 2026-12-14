@@ -1308,25 +1308,38 @@ fn show_thumbnail(ui: &mut egui::Ui, state: Option<&ThumbnailState>) {
     );
 }
 
-fn load_window_icon() -> egui::IconData {
-    let image = image::load_from_memory(include_bytes!("../assets/icon.png"))
-        .expect("icône de l'application illisible")
+fn window_icon_from_bytes(bytes: &[u8]) -> Result<egui::IconData, String> {
+    let image = image::load_from_memory(bytes)
+        .map_err(|error| format!("icône de l'application illisible : {error}"))?
         .to_rgba8();
     let (width, height) = image.dimensions();
-    egui::IconData {
+    Ok(egui::IconData {
         rgba: image.into_raw(),
         width,
         height,
+    })
+}
+
+fn load_window_icon() -> Option<egui::IconData> {
+    match window_icon_from_bytes(include_bytes!("../assets/icon.png")) {
+        Ok(icon) => Some(icon),
+        Err(error) => {
+            eprintln!("{error} — démarrage sans icône de fenêtre");
+            None
+        }
     }
 }
 
 pub fn run() {
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("LivePaper")
+        .with_inner_size([780.0, 540.0])
+        .with_min_inner_size([580.0, 380.0]);
+    if let Some(icon) = load_window_icon() {
+        viewport = viewport.with_icon(std::sync::Arc::new(icon));
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("LivePaper")
-            .with_icon(std::sync::Arc::new(load_window_icon()))
-            .with_inner_size([780.0, 540.0])
-            .with_min_inner_size([580.0, 380.0]),
+        viewport,
         ..Default::default()
     };
 
@@ -1348,6 +1361,7 @@ pub fn run() {
 mod tests {
     use super::{
         MAX_CACHED_THUMBNAILS, MAX_ROTATION_INTERVAL_MINUTES, remember_thumbnail, rotation_period,
+        window_icon_from_bytes,
     };
     use std::collections::VecDeque;
     use std::path::PathBuf;
@@ -1367,6 +1381,17 @@ mod tests {
         );
         assert!(rotation_period(Some(0)).is_err());
         assert!(rotation_period(Some(MAX_ROTATION_INTERVAL_MINUTES + 1)).is_err());
+    }
+
+    #[test]
+    fn window_icon_decoding_accepts_the_embedded_icon_and_rejects_garbage() {
+        let icon = window_icon_from_bytes(include_bytes!("../assets/icon.png"))
+            .expect("embedded icon should decode");
+        assert!(icon.width > 0);
+        assert!(icon.height > 0);
+        assert_eq!(icon.rgba.len(), (icon.width * icon.height * 4) as usize);
+
+        assert!(window_icon_from_bytes(b"pas une image").is_err());
     }
 
     #[test]
