@@ -726,7 +726,13 @@ impl eframe::App for App {
             crate::diag::record_frame_end(ctx);
             return;
         }
-        self.poll_thumbnails(ctx);
+        // Pendant le drainage du masquage, ne pas traiter les miniatures :
+        // chaque arrivée téléverse une texture et redemande un repaint,
+        // ce qui empêcherait le drainage de se terminer (P3-00). Les
+        // résultats attendent dans le canal jusqu'à la prochaine ouverture.
+        if !self.hide_settling {
+            self.poll_thumbnails(ctx);
+        }
         let dropped: Vec<PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files
