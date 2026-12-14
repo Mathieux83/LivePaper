@@ -36,7 +36,7 @@ Les images sont recadrées proportionnellement pour remplir l'écran (pas de ban
 
 ## Installation
 
-Il n'y a pas encore de release GitHub publiée (voir `TASKS.md`, P3-04). En attendant, deux options :
+Les versions publiées sont sur la [page Releases](https://github.com/Mathieux83/LivePaper/releases) : installeur `LivePaper-X.Y.Z-setup.msi` (recommandé) ou archive portable `LivePaper-X.Y.Z-portable.zip` (`LivePaper.exe` + `mpv.exe`, à décompresser où tu veux), sommes SHA256 dans `SHA256SUMS.txt`. Pour compiler toi-même, deux options :
 
 ### Compiler depuis les sources
 
@@ -61,6 +61,22 @@ cargo wix
 ```
 
 L'installeur est généré dans `target\wix`. Il requiert le [WiX Toolset](https://wixtoolset.org/) installé sur la machine de build.
+
+### Publier une version (mainteneur)
+
+La publication est automatisée par `.github/workflows/release.yml` : pousser un tag `vX.Y.Z` construit le MSI et l'archive portable sur un runner Windows, puis crée la release GitHub avec les sommes SHA256.
+
+```powershell
+# 1. Bump la version dans Cargo.toml (ex. 0.3.0), puis :
+git add Cargo.toml Cargo.lock
+git commit -m "release: v0.3.0"
+git push
+# 2. Tag et pousse le tag (le workflow vérifie tag == version Cargo.toml) :
+git tag v0.3.0
+git push origin v0.3.0
+```
+
+Un lancement manuel du workflow (*Actions → Release → Run workflow*) construit les mêmes fichiers en artefacts téléchargeables, sans publier de release : pratique pour tester le pipeline.
 
 ### Utiliser un autre mpv
 

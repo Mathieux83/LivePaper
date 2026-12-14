@@ -8,7 +8,7 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 
 ## État actuel
 
-- **Dernière mise à jour** : 2026-12-14 (P3-00 et P3-01 clos ; PR #1 prête à merger, P3-04 release restant)
+- **Dernière mise à jour** : 2026-12-14 (PR #1 mergée ; P3-04 : workflow de release en place, première publication à valider par un tag)
 - **Compile** : `fmt`, `clippy -D warnings`, `build` et 43 tests passent (CI Windows du 14/12 sur la PR #1)
 - **Testé sous Windows** : filtre FPS testé avec mpv ; distinction géométrique maximisé/plein écran et migration des réglages testées ; mesures du lot 3 (03/12 au soir) : CPU LivePaper en tray passé de 6,25 % à 0 % après le correctif, confirmé à 21:58, 22:01 et 22:12 en vidéo et 22:07 en image ; re-mesure du 14/12 après patch eframe : tray vidéo app CPU 0,01 % à 15:18 (séquence image → tray → vidéo → tray propre, confirmée par Mathieux) ; comportement UI/mpv des autres correctifs du 14/12 non vérifié visuellement
 - **Fonctionnel** : GUI, CLI, bibliothèque avec recherche/filtres/tri et dossiers surveillés, miniatures asynchrones et cache local, drag & drop, pause / reprise via IPC mpv, comportements configurables pour fenêtres maximisées et plein écran, tray, démarrage Windows, cible d'écran, rotation automatique, réglages mpv, mpv embarqué (Git LFS + copie au build) et installeur WiX
@@ -73,7 +73,7 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 - [x] **P3-01 — README à jour** : README réécrit (fonctionnalités, compilation, installeur MSI, mpv embarqué, CLI, configuration, dépannage, mesures), fichier `LICENSE` MIT ajouté, et captures d'écran prises sous Windows par Mathieux le 14/12 (`docs/screenshots/Landing.png`, `MPV settings.png`, `Tray.png`), intégrées au README dans une section « Aperçu ».
 - [x] **P3-02 — `Structure.md` et `.gitignore`** : arbre régénéré sans chemin personnel, `.gitignore` corrigé (coquille `.vscoder`, journaux et artefacts ignorés) et `install.log` retiré du dépôt.
 - [x] **P3-03 — Icône d'application** : icône de l'exécutable via `winres` (`build.rs`, métadonnées ProductName / FileDescription / OriginalFilename), icône de fenêtre et de zone de notification depuis `assets/icon.png`. Affichage sous Windows non revérifié dans la session du 14/12.
-- [ ] **P3-04 — Releases GitHub** : archive portable ou installeur. L'installeur WiX et le mpv embarqué existent déjà (`wix/main.wxs`, `vendor/mpv.exe` en Git LFS) ; il reste le workflow de release et la première publication.
+- [~] **P3-04 — Releases GitHub** : workflow `.github/workflows/release.yml` ajouté le 14/12 — un tag `vX.Y.Z` (vérifié égal à la version de `Cargo.toml`) construit sur runner Windows l'installeur MSI (`cargo wix`, WiX 3.14 installé si absent, checkout Git LFS pour `mpv.exe`) et une archive portable (`LivePaper.exe` + `mpv.exe`), génère `SHA256SUMS.txt`, puis crée la release GitHub avec notes automatiques ; un lancement manuel dépose les mêmes fichiers en artefacts sans publier. README mis à jour (section Releases + procédure mainteneur). Reste : valider par un premier lancement manuel puis un premier tag (v0.3.0) après merge — le workflow n'est pas exécutable depuis la VM de diagnostic.
 - [ ] **P3-05 — Internationalisation** (français par défaut, anglais en option).
 
 ---
@@ -86,6 +86,8 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 - Windows 11 24H2+ : les icônes restent sous Progman (`SHELLDLL_DefView`), mpv est placé juste derrière.
 
 ## Journal (le plus récent en premier)
+
+- **2026-12-14** — PR #1 mergée dans `master` (15:38, merge `9092387`) à la demande de Mathieux. P3-04 démarré dans la foulée (15:41) : workflow de release automatique préparé (tag `vX.Y.Z` → MSI + portable + sommes SHA256 → release GitHub ; lancement manuel = artefacts de test), procédure mainteneur documentée dans le README. Validation par un premier tag restant à faire après merge.
 
 - **2026-12-14** — P3-01 clos (15:31) : Mathieux a poussé les trois captures d'écran (`Landing.png`, `MPV settings.png`, `Tray.png` dans `docs/screenshots/`) ; section « Aperçu » ajoutée au README avec les trois images légendées. La PR #1 est prête à passer en ready puis merger ; P3-04 (workflow de release) reste la prochaine tâche.
 
