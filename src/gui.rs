@@ -65,6 +65,8 @@ struct App {
     window_hidden: bool,
     hide_window_pending: bool,
     hide_window_deadline: Option<Instant>,
+    hide_settling: bool,
+    hide_settling_frames: u8,
     ui_hidden: Arc<AtomicBool>,
 }
 
@@ -137,6 +139,8 @@ impl App {
                     self.window_hidden = false;
                     self.hide_window_pending = false;
                     self.hide_window_deadline = None;
+                    self.hide_settling = false;
+                    self.hide_settling_frames = 0;
                     self.ui_hidden.store(false, Ordering::Release);
                     ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -163,7 +167,14 @@ impl App {
             self.thumbnails.clear();
             self.thumbnail_cache_order.clear();
             self.window_hidden = true;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            // Ne pas masquer tout de suite : si un repaint est encore en
+            // attente, eframe passera la boucle winit en Poll à son
+            // échéance, RedrawWindow ne livrera pas de WM_PAINT à une
+            // fenêtre masquée, et le thread principal bouclera à vide
+            // (P3-00). On laisse d'abord les frames de drainage (retour
+            // anticipé dans update) vider les demandes de repaint.
+            self.hide_settling = true;
+            self.hide_settling_frames = 0;
         } else if self.tray.is_some()
             && !self.window_hidden
             && !self.hide_window_pending
@@ -335,6 +346,8 @@ impl App {
             window_hidden: false,
             hide_window_pending: false,
             hide_window_deadline: None,
+            hide_settling: false,
+            hide_settling_frames: 0,
             ui_hidden,
         }
     }
@@ -664,6 +677,17 @@ fn apply_theme(ctx: &egui::Context) {
     });
 }
 
+/// Nombre maximal de frames de drainage avant de masquer malgré tout.
+const MAX_HIDE_SETTLING_FRAMES: u8 = 30;
+
+/// Le masquage peut se terminer quand la frame courante n'a demandé aucun
+/// repaint : son échéance de repaint part alors à l'infini et eframe ne
+/// passera pas la boucle winit en Poll fenêtre masquée (P3-00). Le plafond
+/// de frames évite de rester visible si des demandes persistent.
+fn hide_settled(repaint_requested: bool, settling_frames: u8) -> bool {
+    !repaint_requested || settling_frames >= MAX_HIDE_SETTLING_FRAMES
+}
+
 fn repaint_if_visible(ctx: &egui::Context, ui_hidden: &AtomicBool) {
     if !ui_hidden.load(Ordering::Acquire) {
         crate::diag::bump(&crate::diag::REPAINT_REQUESTED);
@@ -676,7 +700,10 @@ impl eframe::App for App {
         crate::diag::bump(&crate::diag::UPDATE_CALLS);
         crate::diag::record_frame_start(ctx);
         crate::diag::WINDOW_HIDDEN.store(self.window_hidden, Ordering::Relaxed);
-        crate::diag::HIDE_PENDING.store(self.hide_window_pending, Ordering::Relaxed);
+        crate::diag::HIDE_PENDING.store(
+            self.hide_window_pending || self.hide_settling,
+            Ordering::Relaxed,
+        );
         crate::diag::WINDOW_MINIMIZED.store(
             ctx.input(|input| input.viewport().minimized.unwrap_or(false)),
             Ordering::Relaxed,
@@ -688,6 +715,15 @@ impl eframe::App for App {
         self.poll_watched_folders();
         if self.window_hidden && !self.exit_requested.load(Ordering::Acquire) {
             crate::diag::bump(&crate::diag::UPDATE_EARLY_RETURNS);
+            if self.hide_settling {
+                self.hide_settling_frames = self.hide_settling_frames.saturating_add(1);
+                if hide_settled(ctx.has_requested_repaint(), self.hide_settling_frames) {
+                    self.hide_settling = false;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                } else {
+                    ctx.request_repaint_after(Duration::from_millis(16));
+                }
+            }
             crate::diag::record_frame_end(ctx);
             return;
         }
@@ -1379,12 +1415,23 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        MAX_CACHED_THUMBNAILS, MAX_ROTATION_INTERVAL_MINUTES, remember_thumbnail, rotation_period,
-        window_icon_from_bytes,
+        MAX_CACHED_THUMBNAILS, MAX_HIDE_SETTLING_FRAMES, MAX_ROTATION_INTERVAL_MINUTES,
+        hide_settled, remember_thumbnail, rotation_period, window_icon_from_bytes,
     };
     use std::collections::VecDeque;
     use std::path::PathBuf;
     use std::time::Duration;
+
+    #[test]
+    fn hide_waits_for_repaint_drain_before_hiding() {
+        // Une frame sans demande de repaint termine le drainage tout de suite.
+        assert!(hide_settled(false, 1));
+        // Tant qu'un repaint est demandé, on continue de drainer…
+        assert!(!hide_settled(true, 1));
+        assert!(!hide_settled(true, MAX_HIDE_SETTLING_FRAMES - 1));
+        // …mais le plafond de frames force le masquage.
+        assert!(hide_settled(true, MAX_HIDE_SETTLING_FRAMES));
+    }
 
     #[test]
     fn rotation_interval_is_optional_and_bounded() {
