@@ -1,3 +1,9 @@
-/target*
+# Artefacts de build Rust
+/target/
 
-.vscoder
+# Journaux locaux (installeur, diagnostics)
+*.log
+
+# Configuration locale de l'éditeur
+# (.vscode/settings.json, déjà suivi, reste suivi)
+.vscode/

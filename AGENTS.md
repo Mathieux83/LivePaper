@@ -27,13 +27,19 @@ Il pilote `mpv.exe` en l'incrustant comme fenêtre enfant du bureau (Progman / W
 
 ### Architecture
 
-| Fichier          | Rôle                                                               |
-| ---------------- | ------------------------------------------------------------------ |
-| `src/main.rs`    | Point d'entrée, parsing CLI, bascule CLI / GUI, console parente    |
-| `src/gui.rs`     | Interface egui : thème, bibliothèque, barre d'actions, drag & drop |
-| `src/engine.rs`  | `Engine` : lance / arrête mpv, pause / reprise via IPC             |
-| `src/workerw.rs` | Détection de la fenêtre bureau et attachement de la fenêtre mpv    |
-| `src/config.rs`  | `Config` : bibliothèque, fond sélectionné, chemin de mpv           |
+| Fichier            | Rôle                                                                 |
+| ------------------ | -------------------------------------------------------------------- |
+| `src/main.rs`      | Point d'entrée, parsing CLI, bascule CLI / GUI, console parente      |
+| `src/gui.rs`       | Interface egui : thème, bibliothèque, barre d'actions, drag & drop, réglages, raccourcis |
+| `src/engine.rs`    | `Engine` : lance / arrête mpv, pause / reprise via IPC, PID persistant |
+| `src/workerw.rs`   | Fenêtre bureau (Progman/WorkerW), écrans, comportements de fenêtre, rotation |
+| `src/config.rs`    | `Config` : bibliothèque, fond sélectionné, chemin de mpv, réglages   |
+| `src/library.rs`   | Filtrage / tri de la bibliothèque, surveillance des dossiers         |
+| `src/media.rs`     | Extensions médias, `is_media` / `is_video` centralisés               |
+| `src/thumbnail.rs` | Miniatures asynchrones (images et première frame vidéo), cache disque |
+| `src/tray.rs`      | Icône et menu de zone de notification, commandes en arrière-plan     |
+| `src/autostart.rs` | Démarrage automatique avec Windows (clé HKCU Run)                    |
+| `src/theme.rs`     | Couleur d'accent partagée                                            |
 
 Flux : `Config::load` → `Engine::apply` → `workerw::find_target` → `mpv --wid=<hwnd>` → `workerw::attach_layered`.
 
@@ -99,7 +105,7 @@ Thème sombre actuel (fond `#111118`, cartes `#1C1C28`, accent indigo `#6366F1`,
 - Config : rétro-compatible, nouveaux champs avec `#[serde(default)]`, sauvegarde `.bak` avant écriture.
 - Performances : économise CPU / GPU (décodage matériel, pause en plein écran, limite de FPS).
 - Sécurité : jamais de commande shell construite depuis une entrée utilisateur ; arguments passés à `Command::arg` séparément.
-- Un seul mpv à la fois : le nom du named pipe est fixe ; toute évolution multi-instance (multi-écrans) doit rendre ce nom unique.
+- Un seul fond actif à la fois : le nom du named pipe IPC est propre à chaque `Engine` (PID + compteur) et persisté avec le PID pour les lancements CLI détachés ; toute évolution multi-instance (multi-écrans) doit conserver cette unicité.
 
 ## 6. À ne pas faire
 

@@ -43,6 +43,11 @@ winapi = {
 }
 tray-icon = { version = "0.28.0", default-features = false }
 
+# eframe patché (P3-00) : voir vendor/PATCH.md. Sans ce patch, un repaint
+# dû fenêtre masquée laisse la boucle winit en Poll et consomme un cœur.
+[patch.crates-io]
+eframe = { path = "vendor/eframe-0.32.3" }
+
 [profile.release]
 opt-level = "z"
 lto = true
