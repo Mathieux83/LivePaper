@@ -50,6 +50,7 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 - [x] **P1-08 — Config sûre.** Sauvegarde `.bak` avant écriture, config corrompue préservée avec erreur explicite et champs serde manquants par défaut ; tests dédiés passent.
 - [x] **P1-09 — Cohérence des versions.** `README.md` et `Cargo.toml` déclarent tous deux Rust 1.95 ou plus récent.
 - [x] **P1-10 — Démarrage sans `expect()` sur l'icône de fenêtre.** Le décodage de l'icône retourne un `Result` ; en cas d'échec, l'erreur est affichée et la fenêtre démarre sans icône au lieu de planter. Test de décodage ajouté ; démarrage sans icône non testé visuellement sous Windows.
+- [x] **P1-11 — Copie de mpv respectant `CARGO_TARGET_DIR`.** `build.rs` déduit le dossier de sortie depuis `OUT_DIR` au lieu d'un chemin `target/<profil>` codé en dur, ce qui permet de builder avec les artefacts hors du dossier du dépôt (utile si `target` sous `Documents` est perturbé par la synchronisation ou l'antivirus : échecs locaux `os error 3` du 14/12, CI verte sur le même code).
 
 ## P2 — Fonctionnalités et UX
 
