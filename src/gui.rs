@@ -233,18 +233,12 @@ impl App {
         let (result_sender, thumbnail_results) = mpsc::channel();
         let thumbnail_ctx = ctx.clone();
         let thumbnail_hidden = ui_hidden.clone();
-        let thumbnail_pause = ui_hidden.clone();
         if let Err(err) = thread::Builder::new()
             .name("livepaper-thumbnails".to_string())
             .spawn(move || {
-                thumbnail::run_worker(
-                    request_receiver,
-                    result_sender,
-                    move || {
-                        repaint_if_visible(&thumbnail_ctx, &thumbnail_hidden);
-                    },
-                    thumbnail_pause,
-                )
+                thumbnail::run_worker(request_receiver, result_sender, move || {
+                    repaint_if_visible(&thumbnail_ctx, &thumbnail_hidden);
+                })
             })
         {
             status = format!("{status} — Chargement des miniatures impossible : {err}");
