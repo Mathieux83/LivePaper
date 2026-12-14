@@ -1,79 +1,49 @@
-# File Tree: LivePaper
+# Structure du dépôt — LivePaper
 
-**Generated:** 03/12/2026 23:46:56
-**Root Path:** `c:\Users\Le M.IWINDOWS\Documents\DEV\LivePaper`
+**Dernière régénération :** 14 décembre 2026
 
 ```
-├── 📁 .github
-│   └── 📁 workflows
-│       └── ⚙️ ci.yml
-├── 📁 Tools
-│   ├── 📁 mesures
-│   │   ├── 📁 1
-│   │   │   ├── ⚙️ livepaper-image-open-20261203-210856.json
-│   │   │   ├── ⚙️ livepaper-image-open-20261203-210926.json
-│   │   │   ├── ⚙️ livepaper-image-tray-20261203-210740.json
-│   │   │   ├── ⚙️ livepaper-image-tray-20261203-210818.json
-│   │   │   ├── ⚙️ livepaper-video-open-20261203-210527.json
-│   │   │   ├── ⚙️ livepaper-video-open-20261203-210609.json
-│   │   │   ├── ⚙️ livepaper-video-tray-20261203-210429.json
-│   │   │   └── ⚙️ livepaper-video-tray-20261203-210651.json
-│   │   ├── 📁 2
-│   │   │   ├── ⚙️ livepaper-image-open-20261203-212153.json
-│   │   │   ├── ⚙️ livepaper-image-open-20261203-212223.json
-│   │   │   ├── ⚙️ livepaper-image-tray-20261203-212310.json
-│   │   │   ├── ⚙️ livepaper-image-tray-20261203-212428.json
-│   │   │   ├── ⚙️ livepaper-video-open-20261203-211808.json
-│   │   │   ├── ⚙️ livepaper-video-open-20261203-211845.json
-│   │   │   ├── ⚙️ livepaper-video-tray-20261203-211923.json
-│   │   │   └── ⚙️ livepaper-video-tray-20261203-211954.json
-│   │   └── 📁 3
-│   │       ├── ⚙️ livepaper-image-open-20261203-220235.json
-│   │       ├── ⚙️ livepaper-image-tray-20261203-220752.json
-│   │       ├── ⚙️ livepaper-video-open-20261203-214230.json
-│   │       ├── ⚙️ livepaper-video-open-20261203-214920.json
-│   │       ├── ⚙️ livepaper-video-open-20261203-215820.json
-│   │       ├── ⚙️ livepaper-video-open-20261203-220103.json
-│   │       ├── ⚙️ livepaper-video-open-20261203-221317.json
-│   │       ├── ⚙️ livepaper-video-tray-20261203-213940.json
-│   │       ├── ⚙️ livepaper-video-tray-20261203-214319.json
-│   │       ├── ⚙️ livepaper-video-tray-20261203-214955.json
-│   │       ├── ⚙️ livepaper-video-tray-20261203-215538.json
-│   │       ├── ⚙️ livepaper-video-tray-20261203-215852.json
-│   │       ├── ⚙️ livepaper-video-tray-20261203-220137.json
-│   │       └── ⚙️ livepaper-video-tray-20261203-221239.json
-│   └── 📄 monitor.ps1
-├── 📁 assets
-│   ├── 📄 icon.ico
-│   └── 🖼️ icon.png
-├── 📁 src
-│   ├── 🦀 autostart.rs
-│   ├── 🦀 config.rs
-│   ├── 🦀 engine.rs
-│   ├── 🦀 gui.rs
-│   ├── 🦀 library.rs
-│   ├── 🦀 main.rs
-│   ├── 🦀 media.rs
-│   ├── 🦀 theme.rs
-│   ├── 🦀 thumbnail.rs
-│   ├── 🦀 tray.rs
-│   └── 🦀 workerw.rs
-├── 📁 vendor
-│   └── ⚙️ mpv.exe
-├── 📁 wix
-│   ├── 📄 License.rtf
-│   └── 📄 main.wxs
-├── ⚙️ .gitattributes
-├── ⚙️ .gitignore
-├── 📝 AGENTS.md
-├── 📄 Cargo.lock
-├── ⚙️ Cargo.toml
-├── 📝 README.md
-├── 📝 Structure.md
-├── 📝 TASKS.md
-├── 🦀 build.rs
-└── 🐍 icon.py
+LivePaper/
+├── .github/
+│   └── workflows/
+│       └── ci.yml                  # CI Windows : fmt, clippy, build, test (Rust 1.95)
+├── Tools/
+│   ├── monitor.ps1                 # Mesure CPU / RAM / GPU de LivePaper et mpv (JSON)
+│   └── mesures/
+│       ├── 1/                      # Relevés du 03/12/2026, avant correctif tray
+│       ├── 2/                      # Relevés intermédiaires (thread principal saturé)
+│       └── 3/                      # Relevés après correctif : 0 % CPU en tray
+├── assets/
+│   ├── icon.ico                    # Icône de l'exécutable (winres)
+│   └── icon.png                    # Icône fenêtre et zone de notification
+├── src/
+│   ├── autostart.rs                # Démarrage avec Windows (HKCU Run)
+│   ├── config.rs                   # Configuration JSON (%APPDATA%\LivePaper)
+│   ├── engine.rs                   # Lancement / arrêt / pause de mpv via IPC
+│   ├── gui.rs                      # Interface egui : bibliothèque, réglages, raccourcis
+│   ├── library.rs                  # Filtrage, tri et surveillance des dossiers
+│   ├── main.rs                     # Point d'entrée, CLI clap, bascule GUI
+│   ├── media.rs                    # Extensions et détection des types de médias
+│   ├── theme.rs                    # Couleur d'accent partagée
+│   ├── thumbnail.rs                # Miniatures asynchrones et cache disque
+│   ├── tray.rs                     # Icône et menu de zone de notification
+│   └── workerw.rs                  # Bureau Win32 (Progman/WorkerW), écrans, comportements
+├── vendor/
+│   └── mpv.exe                     # mpv embarqué (Git LFS), copié à côté de l'exe au build
+├── wix/
+│   ├── License.rtf                 # Licence affichée par l'installeur
+│   └── main.wxs                    # Définition de l'installeur MSI (cargo wix)
+├── .gitattributes                  # Git LFS pour vendor/mpv.exe
+├── .gitignore
+├── AGENTS.md                       # Règles permanentes pour les agents IA
+├── Cargo.lock
+├── Cargo.toml
+├── LICENSE                         # MIT
+├── README.md
+├── Structure.md                    # Ce fichier
+├── TASKS.md                        # Tableau de bord des tâches et journal
+├── build.rs                        # Ressources Windows (icône, métadonnées) + copie de mpv
+└── icon.py                         # Génération de l'icône
 ```
 
----
-*Generated by FileTree Pro Extension*
+Flux principal : `Config::load` → `Engine::apply` → `workerw::find_target` → `mpv --wid=<hwnd>` → `workerw::attach_layered`.
