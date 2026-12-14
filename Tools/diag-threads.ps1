@@ -164,13 +164,13 @@ function Get-WindowState {
     try {
         foreach ($line in [LivePaperDiag.Native]::GetProcessWindows([uint32]$app.Id)) {
             if ($line -match "titre='LivePaper'") {
-                if ($line -match 'minimisee=True') { return 'minimisée' }
+                if ($line -match 'minimisee=True') { return 'minimisee' }
                 if ($line -match 'visible=True') { return 'visible' }
-                return 'masquée (tray)'
+                return 'masquee (tray)'
             }
         }
     } catch { return 'inconnu' }
-    return 'masquée (tray)'
+    return 'masquee (tray)'
 }
 
 # --- Contexte : fenetres et configuration -------------------------------
