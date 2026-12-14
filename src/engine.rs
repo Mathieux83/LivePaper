@@ -152,6 +152,13 @@ impl Engine {
         if !should_pause && !self.smart_pause_owned {
             return Ok(None);
         }
+        if should_pause && self.smart_pause_owned && self.paused {
+            // Déjà en pause intelligente : inutile de rouvrir le canal IPC
+            // chaque seconde tant que l'état demandé ne change pas. Une
+            // pause manuelle passe par `toggle_pause`, qui rend la main en
+            // remettant `smart_pause_owned` à `false`.
+            return Ok(None);
+        }
 
         let paused = self.read_pause_state()?;
         let Some(next_paused) = smart_pause_decision(should_pause, paused, self.smart_pause_owned)
@@ -649,6 +656,7 @@ mod tests {
     fn smart_pause_respects_manual_pause_and_only_resumes_its_own_pause() {
         assert_eq!(smart_pause_decision(true, false, false), Some(true));
         assert_eq!(smart_pause_decision(true, true, false), None);
+        assert_eq!(smart_pause_decision(true, true, true), None);
         assert_eq!(smart_pause_decision(false, true, true), Some(false));
         assert_eq!(smart_pause_decision(false, true, false), None);
     }

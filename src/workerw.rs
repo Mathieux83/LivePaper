@@ -508,6 +508,13 @@ fn next_media(library: &[PathBuf], current: &std::path::Path) -> Option<PathBuf>
     Some(library[(index + 1) % library.len()].clone())
 }
 
+fn rotation_media_changed(
+    last: Option<&std::path::Path>,
+    current: Option<&std::path::Path>,
+) -> bool {
+    last != current
+}
+
 fn behavior_message(state: ForegroundWindowState, behavior: WindowBehavior) -> Option<String> {
     match behavior {
         WindowBehavior::Stop => Some(
@@ -541,22 +548,37 @@ pub fn spawn_behavior_worker(
             let mut last_rotation_media = None;
             loop {
                 std::thread::sleep(BEHAVIOR_POLL_INTERVAL);
-                let (fullscreen, maximized, rotation, rotation_media) = match state.lock() {
-                    Ok(state) => (
-                        state.fullscreen,
-                        state.maximized,
-                        state.rotation,
-                        state
-                            .background
-                            .as_ref()
-                            .map(|background| background.media.clone()),
-                    ),
-                    Err(_) => return,
-                };
-                if rotation != last_rotation_period || rotation_media != last_rotation_media {
+                // Ne clone le chemin du fond que lorsqu'il a changé : ce
+                // sondage tourne chaque seconde, même en tray.
+                let (fullscreen, maximized, rotation, media_changed, rotation_media) =
+                    match state.lock() {
+                        Ok(state) => {
+                            let current = state
+                                .background
+                                .as_ref()
+                                .map(|background| background.media.as_path());
+                            let changed =
+                                rotation_media_changed(last_rotation_media.as_deref(), current);
+                            (
+                                state.fullscreen,
+                                state.maximized,
+                                state.rotation,
+                                changed,
+                                if changed {
+                                    current.map(|path| path.to_path_buf())
+                                } else {
+                                    None
+                                },
+                            )
+                        }
+                        Err(_) => return,
+                    };
+                if rotation != last_rotation_period || media_changed {
                     last_rotation = std::time::Instant::now();
                     last_rotation_period = rotation;
-                    last_rotation_media = rotation_media;
+                    if media_changed {
+                        last_rotation_media = rotation_media;
+                    }
                 }
                 let window_behavior_enabled =
                     fullscreen != WindowBehavior::Continue || maximized != WindowBehavior::Continue;
@@ -730,6 +752,7 @@ mod tests {
     use super::{
         DisplayInfo, DisplayRect, ForegroundWindowState, available_displays,
         classify_foreground_window, display_bounds, next_media, rect_covers_display,
+        rotation_media_changed,
     };
     use std::path::PathBuf;
 
@@ -760,6 +783,24 @@ mod tests {
             Some(PathBuf::from("first.mp4"))
         );
         assert_eq!(next_media(&library[..1], &library[0]), None);
+    }
+
+    #[test]
+    fn rotation_media_change_detection_handles_appearance_and_removal() {
+        let first = PathBuf::from("first.mp4");
+        let second = PathBuf::from("second.mp4");
+
+        assert!(!rotation_media_changed(
+            Some(first.as_path()),
+            Some(first.as_path())
+        ));
+        assert!(rotation_media_changed(
+            Some(first.as_path()),
+            Some(second.as_path())
+        ));
+        assert!(rotation_media_changed(None, Some(first.as_path())));
+        assert!(rotation_media_changed(Some(first.as_path()), None));
+        assert!(!rotation_media_changed(None, None));
     }
 
     #[test]
