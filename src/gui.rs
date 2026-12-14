@@ -171,10 +171,17 @@ impl App {
             // attente, eframe passera la boucle winit en Poll à son
             // échéance, RedrawWindow ne livrera pas de WM_PAINT à une
             // fenêtre masquée, et le thread principal bouclera à vide
-            // (P3-00). On laisse d'abord les frames de drainage (retour
-            // anticipé dans update) vider les demandes de repaint.
+            // (P3-00). On laisse d'abord quelques frames de drainage
+            // (fin de update) vider les demandes de repaint.
             self.hide_settling = true;
             self.hide_settling_frames = 0;
+            // Un champ texte focalisé demande un repaint à chaque frame
+            // (clignotement du curseur) et empêcherait le drainage.
+            ctx.memory_mut(|memory| {
+                if let Some(focused) = memory.focused() {
+                    memory.surrender_focus(focused);
+                }
+            });
         } else if self.tray.is_some()
             && !self.window_hidden
             && !self.hide_window_pending
@@ -678,7 +685,7 @@ fn apply_theme(ctx: &egui::Context) {
 }
 
 /// Nombre maximal de frames de drainage avant de masquer malgré tout.
-const MAX_HIDE_SETTLING_FRAMES: u8 = 30;
+const MAX_HIDE_SETTLING_FRAMES: u8 = 90;
 
 /// Le masquage peut se terminer quand la frame courante n'a demandé aucun
 /// repaint : son échéance de repaint part alors à l'infini et eframe ne
@@ -713,17 +720,9 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         self.poll_watched_folders();
-        if self.window_hidden && !self.exit_requested.load(Ordering::Acquire) {
+        if self.window_hidden && !self.hide_settling && !self.exit_requested.load(Ordering::Acquire)
+        {
             crate::diag::bump(&crate::diag::UPDATE_EARLY_RETURNS);
-            if self.hide_settling {
-                self.hide_settling_frames = self.hide_settling_frames.saturating_add(1);
-                if hide_settled(ctx.has_requested_repaint(), self.hide_settling_frames) {
-                    self.hide_settling = false;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-                } else {
-                    ctx.request_repaint_after(Duration::from_millis(16));
-                }
-            }
             crate::diag::record_frame_end(ctx);
             return;
         }
@@ -1338,6 +1337,19 @@ impl eframe::App for App {
         }
         if want_toggle {
             self.play_pause();
+        }
+        if self.hide_settling {
+            // Drainage du masquage (P3-00) : l'UI continue de se dessiner
+            // pour laisser les demandes de repaint (survol, curseur…)
+            // retomber, puis on masque sur une frame sans demande, dont
+            // l'échéance de repaint part à l'infini.
+            self.hide_settling_frames = self.hide_settling_frames.saturating_add(1);
+            if hide_settled(ctx.has_requested_repaint(), self.hide_settling_frames) {
+                self.hide_settling = false;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(16));
+            }
         }
         crate::diag::record_frame_end(ctx);
     }
