@@ -8,10 +8,10 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 
 ## État actuel
 
-- **Dernière mise à jour** : 2026-12-03 (P3-00 en cours)
-- **Compile** : `fmt`, `clippy -D warnings`, `build` et 40 tests passent
-- **Testé sous Windows** : filtre FPS testé avec mpv ; distinction géométrique maximisé/plein écran et migration des réglages testées, comportement UI/mpv non vérifié visuellement
-- **Fonctionnel** : GUI, CLI, bibliothèque avec recherche/filtres/tri et dossiers surveillés, miniatures asynchrones et cache local, drag & drop, pause / reprise via IPC mpv, comportements configurables pour fenêtres maximisées et plein écran, tray, démarrage Windows, cible d'écran, rotation automatique et réglages mpv
+- **Dernière mise à jour** : 2026-12-14 (P3-01 en cours : captures d'écran restantes)
+- **Compile** : `fmt` vérifié localement le 14/12 ; `clippy -D warnings`, `build` et tests à confirmer par la CI Windows de la branche `p3-finition-2026-12-14` (42 tests attendus)
+- **Testé sous Windows** : filtre FPS testé avec mpv ; distinction géométrique maximisé/plein écran et migration des réglages testées ; mesures du lot 3 (03/12 au soir) : CPU LivePaper en tray passé de 6,25 % à 0 % après le correctif, confirmé à 21:58, 22:01 et 22:12 en vidéo et 22:07 en image ; comportement UI/mpv des correctifs du 14/12 non vérifié visuellement
+- **Fonctionnel** : GUI, CLI, bibliothèque avec recherche/filtres/tri et dossiers surveillés, miniatures asynchrones et cache local, drag & drop, pause / reprise via IPC mpv, comportements configurables pour fenêtres maximisées et plein écran, tray, démarrage Windows, cible d'écran, rotation automatique, réglages mpv, mpv embarqué (Git LFS + copie au build) et installeur WiX
 - **Régression connue** : aucune pour P0-01
 - **Bug CLI** : P0-05 corrigé (binaire console natif, sortie CLI flushée)
 
@@ -49,6 +49,7 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 - [x] **P1-07 — Robustesse de la pause.** L'état est relu via IPC et les processus terminés sont détectés ; le pipe est propre à chaque Engine, son identifiant est persisté et l'ancien format PID reste pris en charge. IPC mpv vérifiée localement.
 - [x] **P1-08 — Config sûre.** Sauvegarde `.bak` avant écriture, config corrompue préservée avec erreur explicite et champs serde manquants par défaut ; tests dédiés passent.
 - [x] **P1-09 — Cohérence des versions.** `README.md` et `Cargo.toml` déclarent tous deux Rust 1.95 ou plus récent.
+- [x] **P1-10 — Démarrage sans `expect()` sur l'icône de fenêtre.** Le décodage de l'icône retourne un `Result` ; en cas d'échec, l'erreur est affichée et la fenêtre démarre sans icône au lieu de planter. Test de décodage ajouté ; démarrage sans icône non testé visuellement sous Windows.
 
 ## P2 — Fonctionnalités et UX
 
@@ -67,24 +68,25 @@ Ne renumérote jamais les identifiants. Ajoute les nouvelles tâches à la fin d
 
 ## P3 — Finition
 
-- [~] **P3-00 — Optimisation** : cache de 96 textures (~13,5 Mio bruts), réductions d'allocations, réveils UI événementiels et libération des miniatures en tray ; le second relevé confirme un thread principal saturé en tray, validation runtime du correctif et profilage complémentaire restants.
-- [ ] **P3-01 — README à jour** : nom, captures d'écran, installation de mpv, exemples CLI, dépannage. Corriger la mention « native-windows-gui » (le projet utilise egui).
-- [ ] **P3-02 — Supprimer ou régénérer `Structure.md`** (contient un chemin local personnel) ; ajouter `.gitignore` utile.
-- [ ] **P3-03 — Icône d'application** et métadonnées de l'exécutable Windows (`winres` / `embed-resource`).
-- [ ] **P3-04 — Releases GitHub** : archive portable ou installeur.
+- [x] **P3-00 — Optimisation** : cache de 96 textures, réveils UI événementiels, miniatures libérées en tray, lectures IPC mpv évitées quand la pause intelligente est déjà active et chemin du fond cloné seulement en cas de changement. Validé par le lot 3 de mesures : tray vidéo 6,24–6,25 % CPU jusqu'à 21:55, puis 0 % à 21:58, 22:01 et 22:12 ; tray image 0 % à 22:07 ; fenêtre ouverte 0–0,01 %. RAM LivePaper ~98–106 Mio, VRAM mpv ~562 Mio en vidéo (côté mpv, inchangée).
+- [~] **P3-01 — README à jour** : README réécrit (fonctionnalités, compilation, installeur MSI, mpv embarqué, CLI, configuration, dépannage, mesures) et fichier `LICENSE` MIT ajouté ; la mention « native-windows-gui » avait déjà disparu. Reste : captures d'écran à prendre sous Windows (bibliothèque, réglages mpv, menu de zone de notification).
+- [x] **P3-02 — `Structure.md` et `.gitignore`** : arbre régénéré sans chemin personnel, `.gitignore` corrigé (coquille `.vscoder`, journaux et artefacts ignorés) et `install.log` retiré du dépôt.
+- [x] **P3-03 — Icône d'application** : icône de l'exécutable via `winres` (`build.rs`, métadonnées ProductName / FileDescription / OriginalFilename), icône de fenêtre et de zone de notification depuis `assets/icon.png`. Affichage sous Windows non revérifié dans la session du 14/12.
+- [ ] **P3-04 — Releases GitHub** : archive portable ou installeur. L'installeur WiX et le mpv embarqué existent déjà (`wix/main.wxs`, `vendor/mpv.exe` en Git LFS) ; il reste le workflow de release et la première publication.
 - [ ] **P3-05 — Internationalisation** (français par défaut, anglais en option).
 
 ---
 
 ## Notes techniques à conserver
 
-- mpv est lancé avec `--wid=<HWND Progman ou WorkerW>`, `--no-config`, `--input-ipc-server=\\.\pipe\livepaper-mpv`.
-- Le contrôle (pause) passe par ce named pipe ; un seul mpv à la fois pour l'instant.
+- mpv est lancé avec `--wid=<HWND Progman ou WorkerW>`, `--no-config` et un named pipe IPC propre à chaque `Engine` (`livepaper-mpv-<pid>-<compteur>`), persisté avec le PID dans `livepaper.pid` pour les lancements CLI détachés.
+- Le contrôle (pause) passe par ce named pipe ; un seul fond actif à la fois, mais chaque instance a son canal.
 - `mpv.net` est volontairement refusé : utiliser le mpv officiel.
 - Windows 11 24H2+ : les icônes restent sous Progman (`SHELLDLL_DefView`), mpv est placé juste derrière.
 
 ## Journal (le plus récent en premier)
 
+- **2026-12-14** — Session finition P3 (branche `p3-finition-2026-12-14`) : réconciliation de `TASKS.md` avec le code (le lot 3 de mesures du 03/12 au soir valide le correctif tray : 0 % CPU en tray vidéo dès 21:58 et image à 22:07, contre 6,25 % avant) ; P3-00 clos avec deux micro-optimisations (`28ead21` : pas de lecture IPC quand la pause intelligente est déjà active, chemin du fond cloné seulement en cas de changement) ; P1-10 ajouté et corrigé (`2e07102` : plus d'`expect()` sur l'icône de fenêtre, démarrage sans icône en cas d'échec) ; P3-01 README réécrit et `LICENSE` MIT ajouté (`fc39ac0`), captures d'écran restantes ; P3-02 clos (`c1a7994` : `Structure.md` sans chemin personnel, `.gitignore` corrigé, `install.log` retiré) ; P3-03 constaté fait (icône `winres` + fenêtre + tray) ; P3-04 précisé (installeur WiX présent, workflow de release restant). `cargo fmt` vérifié localement ; clippy/build/tests Windows via la CI de la PR, UI non vérifiée visuellement.
 - **2026-12-03** — P3-00, mesures 1/2 comparées : le lot 2 montre 6,25 % CPU LivePaper en tray pour vidéo et image, 0 % fenêtre ouverte ; le thread `main` consomme 5 s CPU sur 5 s. En vidéo, LivePaper varie de 0,07 Mio de RAM et garde 15,9 Mio de VRAM ; mpv conserve ~562 Mio de VRAM (sa RAM augmente de 8,6 Mio dans le premier essai). Suppression des repaint différés, réveils événementiels, fermeture du viewport différée d'une frame et cache de miniatures vidé au masquage ; `fmt`, clippy, build et 40 tests passent, mesure après redémarrage restant nécessaire.
 - **2026-12-03** — P3-00 : analyse des huit relevés (2 par scénario) : LivePaper atteint 6,24 % CPU en tray vidéo contre 0,01 % fenêtre ouverte ; mpv reste comparable (0,23 % contre 0,55 %), RAM/GPU/VRAM stables. Suppression du repaint UI toutes les 250 ms quand masquée ; `fmt`, clippy, build et 40 tests passent, mesures après changement et profilage complémentaire restent à faire.
 - **2026-12-03** — P3-00, vidéo avec fenêtre ouverte (10 s) : LivePaper 0 % CPU / 105 Mio WS ; mpv 0,49 % CPU / 302 Mio WS moyen (353 Mio pic), GPU 3D 21,3 %, VideoDecode 17 %, mémoire GPU dédiée 562 Mio et partagée 146 Mio ; mesures image et tray en attente.
