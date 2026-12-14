@@ -26,6 +26,7 @@ pub static WATCHER_SCANS: AtomicU64 = AtomicU64::new(0);
 pub static TRAY_UPDATES_DRAINED: AtomicU64 = AtomicU64::new(0);
 pub static WINDOW_HIDDEN: AtomicBool = AtomicBool::new(false);
 pub static HIDE_PENDING: AtomicBool = AtomicBool::new(false);
+pub static WINDOW_MINIMIZED: AtomicBool = AtomicBool::new(false);
 
 pub fn enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
@@ -75,7 +76,7 @@ pub fn spawn_logger(ui_hidden: Arc<AtomicBool>) {
                 }
                 previous = current;
                 let line = format!(
-                    "update={} early={} repaint_req={} wake_thumb={} wake_watch={} wake_behav={} thumb_jobs={} behav_iters={} ipc={} scans={} tray_updates={} ui_hidden={} window_hidden={} hide_pending={}\n",
+                    "update={} early={} repaint_req={} wake_thumb={} wake_watch={} wake_behav={} thumb_jobs={} behav_iters={} ipc={} scans={} tray_updates={} ui_hidden={} window_hidden={} hide_pending={} minimized={}\n",
                     deltas[0],
                     deltas[1],
                     deltas[2],
@@ -90,6 +91,7 @@ pub fn spawn_logger(ui_hidden: Arc<AtomicBool>) {
                     ui_hidden.load(Ordering::Acquire),
                     WINDOW_HIDDEN.load(Ordering::Acquire),
                     HIDE_PENDING.load(Ordering::Acquire),
+                    WINDOW_MINIMIZED.load(Ordering::Acquire),
                 );
                 if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) {
                     let _ = file.write_all(line.as_bytes());

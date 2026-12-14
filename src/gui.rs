@@ -676,6 +676,10 @@ impl eframe::App for App {
         crate::diag::bump(&crate::diag::UPDATE_CALLS);
         crate::diag::WINDOW_HIDDEN.store(self.window_hidden, Ordering::Relaxed);
         crate::diag::HIDE_PENDING.store(self.hide_window_pending, Ordering::Relaxed);
+        crate::diag::WINDOW_MINIMIZED.store(
+            ctx.input(|input| input.viewport().minimized.unwrap_or(false)),
+            Ordering::Relaxed,
+        );
         self.poll_tray_updates(ctx);
         if self.exit_requested.load(Ordering::Acquire) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
