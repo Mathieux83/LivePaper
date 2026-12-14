@@ -17,8 +17,9 @@
     extension du fond selectionne) ;
   - la serie d'echantillons CPU du processus (toutes les 500 ms) est
     affichee : plate a un coeur = boucle, decroissante = file de travail ;
-  - les dernieres lignes de diag.log (compteurs LIVEPAPER_DIAG) sont
-    affichees si le fichier existe ;
+  - les dernieres lignes de diag.log sont affichees si le fichier existe
+    (compteurs internes retires le 14/12/2026, P3-00 clos : un diag.log
+    present date donc d un ancien build instrumente) ;
   - un fichier JSON complet est ecrit a cote du script ;
   - avec -WaitForSymptom, le script attend que le processus depasse un
     demi-coeur avant de mesurer : utile quand le symptome est intermittent,
@@ -310,19 +311,19 @@ Write-Host "  livepaper-tray-commands   -> commandes du tray (bloque sur recv no
 Write-Host "  nom vide + module livepaper.exe -> thread principal (UI egui/winit) ou thread interne"
 Write-Host "  nom vide + autre module   -> thread interne de bibliotheque (winit, tray-icon, GPU...)"
 
-# --- Compteurs LIVEPAPER_DIAG -------------------------------------------
+# --- diag.log (ancien build instrumente, si present) --------------------
 $diagLog = Join-Path $env:APPDATA 'LivePaper\diag.log'
 $diagLines = @()
 if (Test-Path $diagLog) {
     $diagAge = ((Get-Date) - (Get-Item $diagLog).LastWriteTime).TotalSeconds
     if ($diagAge -gt 120) {
-        Write-Host ("ATTENTION : diag.log date de {0:N0} s : les compteurs ne tournent pas dans ce build (relancer via cargo run --release avec LIVEPAPER_DIAG=1, pas un ancien .exe)." -f $diagAge)
+        Write-Host ("ATTENTION : diag.log date de {0:N0} s : il vient d un ancien build instrumente (compteurs retires le 14/12/2026)." -f $diagAge)
     }
     $diagLines = @(Get-Content $diagLog -Tail 6)
     Write-Host "== diag.log (6 dernieres lignes) =="
     foreach ($line in $diagLines) { Write-Host "  $line" }
 } else {
-    Write-Host "diag.log absent (relancer avec `$env:LIVEPAPER_DIAG='1' pour les compteurs)."
+    Write-Host "diag.log absent : normal, les compteurs internes ont ete retires le 14/12/2026 (P3-00 clos)."
 }
 $windowStateAtMeasure = Get-WindowState
 Write-Host "Etat de la fenetre pendant la mesure : $windowStateAtMeasure"
