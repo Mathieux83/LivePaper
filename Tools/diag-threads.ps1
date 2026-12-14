@@ -1,34 +1,134 @@
 <#
 .SYNOPSIS
-  Identifie quel thread de LivePaper consomme du CPU pendant N secondes.
+  Identifie quel thread de LivePaper consomme du CPU, avec son nom.
 
 .DESCRIPTION
-  A lancer pendant que le symptome est present (fenetre en tray, CPU eleve
-  dans le Gestionnaire des taches). Le script photographie le temps CPU de
-  chaque thread, attend, puis affiche les deltas tries du plus chaud au plus
-  froid, avec le module de l'adresse de demarrage du thread.
-
-  Lecture :
-  - un thread avec CpuSec proche de la duree (ex. 9,8 s sur 10 s) est le
-    thread fautif (un coeur plein) ;
-  - les threads crees par Rust partagent la meme adresse de demarrage
-    (trampoline de la bibliotheque standard) : si le thread chaud partage
-    son adresse avec plusieurs autres, c'est un worker (miniatures,
-    comportements, surveillance de dossiers, commandes tray) ;
-  - si son adresse est unique, c'est le thread principal (boucle UI).
+  Version renforcee du diagnostic P3-00. Par rapport a la premiere version :
+  - le nom de chaque thread est lu via GetThreadDescription : les workers
+    Rust nommes (livepaper-thumbnails, livepaper-folder-watch,
+    livepaper-window-behavior, livepaper-tray-commands, livepaper-diag)
+    sont identifies directement, sans passer par l'adresse de demarrage
+    (partagee par tous les threads Rust et souvent a 0 via Get-Process) ;
+  - l'etat reel des fenetres du processus est affiche (visible / masquee /
+    minimisee), pour distinguer un masquage tray (croix) d'une simple
+    minimisation, qui ne suivent pas le meme chemin dans le code ;
+  - le contexte de configuration est affiche (rotation, comportements
+    plein ecran / maximise, taille de bibliotheque, dossiers surveilles,
+    extension du fond selectionne) ;
+  - la serie d'echantillons CPU du processus (toutes les 500 ms) est
+    affichee : plate a un coeur = boucle, decroissante = file de travail ;
+  - les dernieres lignes de diag.log (compteurs LIVEPAPER_DIAG) sont
+    affichees si le fichier existe ;
+  - un fichier JSON complet est ecrit a cote du script ;
+  - avec -WaitForSymptom, le script attend que le processus depasse un
+    demi-coeur avant de mesurer : utile quand le symptome est intermittent,
+    on peut declencher le masquage pendant l'attente.
 
 .EXEMPLE
   .\Tools\diag-threads.ps1
   .\Tools\diag-threads.ps1 -Seconds 20
+  .\Tools\diag-threads.ps1 -WaitForSymptom
 #>
 param(
-    [int]$Seconds = 10
+    [int]$Seconds = 10,
+    [switch]$WaitForSymptom,
+    [int]$WaitTimeoutSec = 180
 )
 
 $ErrorActionPreference = 'Stop'
 $app = Get-Process livepaper -ErrorAction SilentlyContinue
 if (-not $app) { throw "livepaper.exe introuvable : lance LivePaper avant de diagnostiquer." }
 $cores = [Environment]::ProcessorCount
+
+if (-not ('LivePaperDiag.Native' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace LivePaperDiag
+{
+    public static class Native
+    {
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr OpenThread(uint dwDesiredAccess, bool bInheritHandle, uint dwThreadId);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern int GetThreadDescription(IntPtr hThread, out IntPtr ppszThreadDescription);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr LocalFree(IntPtr hMem);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr hObject);
+
+        [DllImport("user32.dll")]
+        private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsIconic(IntPtr hWnd);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern int GetWindowTextW(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern int GetClassNameW(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+        private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+        private const uint THREAD_QUERY_LIMITED_INFORMATION = 0x0800;
+
+        public static string GetThreadName(uint threadId)
+        {
+            IntPtr handle = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, false, threadId);
+            if (handle == IntPtr.Zero) { return ""; }
+            try
+            {
+                IntPtr namePtr;
+                int hr = GetThreadDescription(handle, out namePtr);
+                if (hr != 0 || namePtr == IntPtr.Zero) { return ""; }
+                try { return Marshal.PtrToStringUni(namePtr) ?? ""; }
+                finally { LocalFree(namePtr); }
+            }
+            catch { return ""; }
+            finally { CloseHandle(handle); }
+        }
+
+        public static string[] GetProcessWindows(uint processId)
+        {
+            var lines = new List<string>();
+            EnumWindows(delegate (IntPtr hWnd, IntPtr lParam)
+            {
+                uint pid;
+                GetWindowThreadProcessId(hWnd, out pid);
+                if (pid != processId) { return true; }
+                var title = new StringBuilder(256);
+                GetWindowTextW(hWnd, title, title.Capacity);
+                var cls = new StringBuilder(256);
+                GetClassNameW(hWnd, cls, cls.Capacity);
+                lines.Add(string.Format(
+                    "hwnd=0x{0:X} titre='{1}' classe='{2}' visible={3} minimisee={4}",
+                    hWnd.ToInt64(), title.ToString(), cls.ToString(),
+                    IsWindowVisible(hWnd), IsIconic(hWnd)));
+                return true;
+            }, IntPtr.Zero);
+            return lines.ToArray();
+        }
+    }
+}
+'@
+}
+
+function Get-ThreadNameSafe([int]$ThreadId) {
+    try { return [LivePaperDiag.Native]::GetThreadName([uint32]$ThreadId) } catch { return '' }
+}
 
 function Get-ModuleName([int64]$Address, $Modules) {
     foreach ($module in $Modules) {
@@ -40,10 +140,65 @@ function Get-ModuleName([int64]$Address, $Modules) {
     return '?'
 }
 
+function Get-ProcessCpuSeconds {
+    $p = Get-Process -Id $app.Id -ErrorAction SilentlyContinue
+    if (-not $p) { return $null }
+    return $p.TotalProcessorTime.TotalSeconds
+}
+
+# --- Contexte : fenetres et configuration -------------------------------
+Write-Host "== Fenetres du processus =="
+try {
+    foreach ($line in [LivePaperDiag.Native]::GetProcessWindows([uint32]$app.Id)) {
+        Write-Host "  $line"
+    }
+} catch { Write-Host "  (lecture des fenetres impossible : $($_.Exception.Message))" }
+
+$configPath = Join-Path $env:APPDATA 'LivePaper\config.json'
+$configInfo = $null
+if (Test-Path $configPath) {
+    try {
+        $cfg = Get-Content $configPath -Raw | ConvertFrom-Json
+        $selectedExt = ''
+        if ($cfg.selected) { $selectedExt = [IO.Path]::GetExtension([string]$cfg.selected) }
+        $configInfo = [pscustomobject]@{
+            bibliotheque       = @($cfg.library | Where-Object { $_ }).Count
+            dossiers_surveilles = @($cfg.watched_folders | Where-Object { $_ }).Count
+            rotation_minutes   = $cfg.rotation_interval_minutes
+            plein_ecran        = $cfg.fullscreen_behavior
+            maximise           = $cfg.maximized_behavior
+            fond_selectionne   = $selectedExt
+        }
+        Write-Host "== Configuration ($configPath) =="
+        Write-Host ("  bibliotheque={0} dossiers_surveilles={1} rotation_minutes={2} plein_ecran={3} maximise={4} fond={5}" -f `
+            $configInfo.bibliotheque, $configInfo.dossiers_surveilles, $configInfo.rotation_minutes, `
+            $configInfo.plein_ecran, $configInfo.maximise, $configInfo.fond_selectionne)
+    } catch { Write-Host "  (config illisible : $($_.Exception.Message))" }
+} else {
+    Write-Host "== Configuration : $configPath introuvable =="
+}
+
+# --- Attente optionnelle du symptome ------------------------------------
+if ($WaitForSymptom) {
+    Write-Host "Attente du symptome (processus >= 0,5 coeur sur 1 s, timeout ${WaitTimeoutSec}s)..."
+    Write-Host "Declenche le masquage maintenant si besoin ; la mesure demarrera toute seule."
+    $deadline = (Get-Date).AddSeconds($WaitTimeoutSec)
+    $seen = $false
+    while ((Get-Date) -lt $deadline) {
+        $t0 = Get-ProcessCpuSeconds
+        if ($null -eq $t0) { throw "LivePaper s'est arrete pendant l'attente." }
+        Start-Sleep -Seconds 1
+        $t1 = Get-ProcessCpuSeconds
+        if ($null -eq $t1) { throw "LivePaper s'est arrete pendant l'attente." }
+        if (($t1 - $t0) -ge 0.5) { $seen = $true; break }
+    }
+    if (-not $seen) { Write-Host "Symptome non observe pendant l'attente ; mesure quand meme." }
+}
+
+# --- Mesure --------------------------------------------------------------
 $modules = @()
 try { $modules = @($app.Modules) } catch { $modules = @() }
 
-# ProcessThread.StartAddress vaut souvent 0 ; Win32_Thread donne l'adresse reelle.
 $startById = @{}
 try {
     Get-CimInstance Win32_Thread -Filter "ProcessHandle=$($app.Id)" | ForEach-Object {
@@ -51,19 +206,31 @@ try {
     }
 } catch { $startById = @{} }
 
+$namesById = @{}
 $before = @{}
 foreach ($thread in $app.Threads) {
     $before[$thread.Id] = $thread.TotalProcessorTime.TotalSeconds
+    $namesById[$thread.Id] = Get-ThreadNameSafe $thread.Id
 }
 $procBefore = $app.TotalProcessorTime.TotalSeconds
 
 Write-Host "Diagnostic threads : $Seconds s (ne rouvre pas la fenetre pendant la mesure)"
-Start-Sleep -Seconds $Seconds
+$samples = @()
+$sampleCount = [math]::Max(1, [int]($Seconds * 2))
+$lastSampleCpu = $procBefore
+for ($i = 0; $i -lt $sampleCount; $i++) {
+    Start-Sleep -Milliseconds 500
+    $now = Get-ProcessCpuSeconds
+    if ($null -eq $now) { break }
+    $samples += [math]::Round((($now - $lastSampleCpu) / 0.5 / $cores) * 100, 2)
+    $lastSampleCpu = $now
+}
 
 $app.Refresh()
 $procDelta = $app.TotalProcessorTime.TotalSeconds - $procBefore
 $procPct = [math]::Round(($procDelta / ($Seconds * $cores)) * 100, 2)
 Write-Host ("Processus : {0} s CPU sur {1} s = {2}% ({3} coeurs logiques)" -f [math]::Round($procDelta, 2), $Seconds, $procPct, $cores)
+Write-Host ("Echantillons app_cpu_pct (500 ms) : " + ($samples -join ', '))
 
 $rows = foreach ($thread in $app.Threads) {
     $start = 0
@@ -73,8 +240,12 @@ $rows = foreach ($thread in $app.Threads) {
     if ($before.ContainsKey($thread.Id)) {
         $delta = $thread.TotalProcessorTime.TotalSeconds - $before[$thread.Id]
     }
+    $name = ''
+    if ($namesById.ContainsKey($thread.Id)) { $name = $namesById[$thread.Id] }
+    if (-not $name) { $name = Get-ThreadNameSafe $thread.Id }
     [pscustomobject]@{
         ThreadId    = $thread.Id
+        Nom         = $name
         CpuSec      = [math]::Round($delta, 2)
         CorePct     = [math]::Round(($delta / $Seconds) * 100, 1)
         State       = $thread.ThreadState
@@ -84,5 +255,42 @@ $rows = foreach ($thread in $app.Threads) {
     }
 }
 
-$rows | Sort-Object CpuSec -Descending | Select-Object -First 10 | Format-Table -AutoSize
-Write-Host "Thread chaud = CpuSec proche de $Seconds. Adresse partagee par plusieurs threads = worker Rust ; adresse unique = thread principal."
+$rows | Sort-Object CpuSec -Descending | Select-Object -First 12 | Format-Table -AutoSize
+
+Write-Host "Lecture : CpuSec proche de $Seconds = thread fautif (un coeur plein)."
+Write-Host "  livepaper-thumbnails      -> worker miniatures (decodage images / frames mpv)"
+Write-Host "  livepaper-folder-watch    -> surveillance des dossiers (scan toutes les 30 s)"
+Write-Host "  livepaper-window-behavior -> comportements fenetres (sondage 1 s, IPC mpv)"
+Write-Host "  livepaper-tray-commands   -> commandes du tray (bloque sur recv normalement)"
+Write-Host "  nom vide + module livepaper.exe -> thread principal (UI egui/winit) ou thread interne"
+Write-Host "  nom vide + autre module   -> thread interne de bibliotheque (winit, tray-icon, GPU...)"
+
+# --- Compteurs LIVEPAPER_DIAG -------------------------------------------
+$diagLog = Join-Path $env:APPDATA 'LivePaper\diag.log'
+$diagLines = @()
+if (Test-Path $diagLog) {
+    $diagLines = @(Get-Content $diagLog -Tail 6)
+    Write-Host "== diag.log (6 dernieres lignes) =="
+    foreach ($line in $diagLines) { Write-Host "  $line" }
+} else {
+    Write-Host "diag.log absent (relancer avec `$env:LIVEPAPER_DIAG='1' pour les compteurs)."
+}
+
+# --- JSON -----------------------------------------------------------------
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$outPath = Join-Path (Get-Location) "diag-threads-$stamp.json"
+$report = [pscustomobject]@{
+    generated_at   = (Get-Date).ToString('o')
+    pid            = $app.Id
+    seconds        = $Seconds
+    cores          = $cores
+    process_cpu_pct = $procPct
+    samples_app_cpu_pct = $samples
+    config         = $configInfo
+    diag_log_tail  = $diagLines
+    threads        = @($rows | Sort-Object CpuSec -Descending)
+}
+try {
+    $report | ConvertTo-Json -Depth 5 | Set-Content -Path $outPath -Encoding UTF8
+    Write-Host "Ecrit : $outPath"
+} catch { Write-Host "Ecriture JSON impossible : $($_.Exception.Message)" }
