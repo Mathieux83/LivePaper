@@ -4,6 +4,20 @@ Fond d'écran animé **local** pour Windows : vidéo, image ou GIF en arrière-p
 
 Aucun réseau, aucune télémétrie : tes médias restent sur ta machine.
 
+## Aperçu
+
+![Bibliothèque LivePaper](docs/screenshots/Landing.png)
+
+*La bibliothèque : recherche, filtres, miniatures et application du fond en un clic.*
+
+![Réglages mpv](docs/screenshots/MPV%20settings.png)
+
+*Les réglages mpv : audio, cadrage, limite de FPS, décodage matériel.*
+
+![Menu de la zone de notification](docs/screenshots/Tray.png)
+
+*Le menu de la zone de notification : appliquer, pause, aléatoire, arrêter, quitter.*
+
 ## Fonctionnalités
 
 - **Bibliothèque** : recherche par nom ou chemin, filtres (tous / vidéos / images), tri par nom ou date d'ajout, drag & drop de fichiers.
