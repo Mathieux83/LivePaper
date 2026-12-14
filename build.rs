@@ -13,12 +13,23 @@ fn main() {
         let manifest = std::path::PathBuf::from(
             std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR absent"),
         );
-        let profile = std::env::var_os("PROFILE").expect("PROFILE absent");
-        let target_dir = manifest.join("target").join(profile);
+        // OUT_DIR vaut <cible>/<profil>/build/<paquet>-<hash>/out : le
+        // dossier du profil est trois niveaux au-dessus. Le déduire ainsi
+        // respecte CARGO_TARGET_DIR, contrairement à un chemin
+        // « target/<profil> » codé en dur sous le manifeste.
+        let out_dir =
+            std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR absent"));
+        let profile_dir = out_dir
+            .ancestors()
+            .nth(3)
+            .expect("arborescence OUT_DIR inattendue")
+            .to_path_buf();
 
         let source = manifest.join("vendor").join("mpv.exe");
         if source.exists() {
-            std::fs::copy(&source, target_dir.join("mpv.exe"))
+            std::fs::create_dir_all(&profile_dir)
+                .expect("creation du dossier de sortie de l'executable");
+            std::fs::copy(&source, profile_dir.join("mpv.exe"))
                 .expect("copie de mpv.exe a cote de l'executable");
         } else {
             println!("cargo:warning=vendor/mpv.exe absent : mpv ne sera pas embarque");
