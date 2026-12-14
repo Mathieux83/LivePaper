@@ -1,11 +1,14 @@
 use crate::config::Config;
 use crate::media;
 use image::{DynamicImage, ImageFormat};
+use std::collections::HashSet;
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -34,20 +37,43 @@ pub fn run_worker(
     requests: Receiver<ThumbnailRequest>,
     results: Sender<ThumbnailResult>,
     wake_ui: impl Fn() + Send + Sync + 'static,
+    ui_hidden: Arc<AtomicBool>,
 ) {
-    while let Ok(request) = requests.recv() {
-        let result = load_thumbnail(&request.path, &request.mpv_path, &cache_directory());
-        if results
-            .send(ThumbnailResult {
-                path: request.path,
-                result,
-            })
-            .is_err()
-        {
-            break;
+    while let Ok(first) = requests.recv() {
+        // En tray, personne ne voit les miniatures : le décodage attend le
+        // retour de la fenêtre au lieu de consommer un cœur en arrière-plan.
+        while ui_hidden.load(Ordering::Acquire) {
+            thread::sleep(Duration::from_millis(250));
         }
-        wake_ui();
+        // Le masquage vide la carte des miniatures côté UI, donc la
+        // réouverture peut redemander des chemins déjà en file : on
+        // déduplique le lot en attente avant de décoder.
+        let mut batch = vec![first];
+        while let Ok(request) = requests.try_recv() {
+            batch.push(request);
+        }
+        for request in dedupe_requests(batch) {
+            let result = load_thumbnail(&request.path, &request.mpv_path, &cache_directory());
+            if results
+                .send(ThumbnailResult {
+                    path: request.path,
+                    result,
+                })
+                .is_err()
+            {
+                return;
+            }
+            wake_ui();
+        }
     }
+}
+
+fn dedupe_requests(requests: Vec<ThumbnailRequest>) -> Vec<ThumbnailRequest> {
+    let mut seen = HashSet::new();
+    requests
+        .into_iter()
+        .filter(|request| seen.insert(request.path.clone()))
+        .collect()
 }
 
 fn cache_directory() -> PathBuf {
@@ -229,7 +255,7 @@ fn stop_child(child: &mut Child) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{load_thumbnail, resize_thumbnail};
+    use super::{ThumbnailRequest, dedupe_requests, load_thumbnail, resize_thumbnail};
     use image::{DynamicImage, ImageBuffer, Rgba};
     use std::fs;
     use std::path::PathBuf;
@@ -243,6 +269,24 @@ mod tests {
             std::process::id(),
             NEXT_DIR.fetch_add(1, Ordering::Relaxed)
         ))
+    }
+
+    #[test]
+    fn duplicate_thumbnail_requests_are_decoded_once() {
+        let request = |path: &str| ThumbnailRequest {
+            path: PathBuf::from(path),
+            mpv_path: PathBuf::from("mpv.exe"),
+        };
+        let deduped = dedupe_requests(vec![
+            request("a.jpg"),
+            request("b.mp4"),
+            request("a.jpg"),
+            request("a.jpg"),
+            request("b.mp4"),
+        ]);
+
+        let paths: Vec<PathBuf> = deduped.into_iter().map(|request| request.path).collect();
+        assert_eq!(paths, vec![PathBuf::from("a.jpg"), PathBuf::from("b.mp4")]);
     }
 
     #[test]
