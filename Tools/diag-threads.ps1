@@ -32,13 +32,26 @@
 param(
     [int]$Seconds = 10,
     [switch]$WaitForSymptom,
-    [int]$WaitTimeoutSec = 180
+    [int]$WaitTimeoutSec = 120
 )
 
 $ErrorActionPreference = 'Stop'
-$app = Get-Process livepaper -ErrorAction SilentlyContinue
-if (-not $app) { throw "livepaper.exe introuvable : lance LivePaper avant de diagnostiquer." }
+$instances = @(Get-Process livepaper -ErrorAction SilentlyContinue)
+if ($instances.Count -eq 0) { throw "livepaper.exe introuvable : lance LivePaper avant de diagnostiquer." }
+if ($instances.Count -gt 1) {
+    Write-Host "ATTENTION : $($instances.Count) instances de LivePaper en cours :"
+    foreach ($inst in $instances) {
+        $instPath = ''
+        try { $instPath = $inst.MainModule.FileName } catch { $instPath = '?' }
+        Write-Host ("  PID {0} demarre {1} : {2}" -f $inst.Id, $inst.StartTime, $instPath)
+    }
+    Write-Host "La plus recente est mesuree ; quitte les autres via le tray pour un diagnostic propre."
+}
+$app = $instances | Sort-Object StartTime -Descending | Select-Object -First 1
 $cores = [Environment]::ProcessorCount
+$exePath = ''
+try { $exePath = $app.MainModule.FileName } catch { $exePath = '?' }
+Write-Host ("Processus mesure : PID {0}, demarre {1}, {2}" -f $app.Id, $app.StartTime, $exePath)
 
 if (-not ('LivePaperDiag.Native' -as [type])) {
     Add-Type -TypeDefinition @'
@@ -146,6 +159,20 @@ function Get-ProcessCpuSeconds {
     return $p.TotalProcessorTime.TotalSeconds
 }
 
+function Get-WindowState {
+    # Etat de la fenetre principale (titre LivePaper) : visible, minimisee ou masquee (tray).
+    try {
+        foreach ($line in [LivePaperDiag.Native]::GetProcessWindows([uint32]$app.Id)) {
+            if ($line -match "titre='LivePaper'") {
+                if ($line -match 'minimisee=True') { return 'minimisée' }
+                if ($line -match 'visible=True') { return 'visible' }
+                return 'masquée (tray)'
+            }
+        }
+    } catch { return 'inconnu' }
+    return 'masquée (tray)'
+}
+
 # --- Contexte : fenetres et configuration -------------------------------
 Write-Host "== Fenetres du processus =="
 try {
@@ -179,20 +206,38 @@ if (Test-Path $configPath) {
 }
 
 # --- Attente optionnelle du symptome ------------------------------------
+$symptomSeen = $false
 if ($WaitForSymptom) {
-    Write-Host "Attente du symptome (processus >= 0,5 coeur sur 1 s, timeout ${WaitTimeoutSec}s)..."
-    Write-Host "Declenche le masquage maintenant si besoin ; la mesure demarrera toute seule."
+    Write-Host "Attente du symptome : CPU >= 0,5 coeur pendant 2 s, fenetre masquee ou minimisee (timeout ${WaitTimeoutSec}s)."
+    Write-Host "Clique la croix pour passer en tray ; la mesure demarrera toute seule quand le coeur se reveillera."
     $deadline = (Get-Date).AddSeconds($WaitTimeoutSec)
-    $seen = $false
+    $hotStreak = 0
+    $tick = 0
+    $hintShown = $false
     while ((Get-Date) -lt $deadline) {
         $t0 = Get-ProcessCpuSeconds
         if ($null -eq $t0) { throw "LivePaper s'est arrete pendant l'attente." }
         Start-Sleep -Seconds 1
         $t1 = Get-ProcessCpuSeconds
         if ($null -eq $t1) { throw "LivePaper s'est arrete pendant l'attente." }
-        if (($t1 - $t0) -ge 0.5) { $seen = $true; break }
+        $tick++
+        $cpuCore = $t1 - $t0
+        $state = Get-WindowState
+        if ($state -eq 'visible' -and -not $hintShown) {
+            Write-Host "Fenetre encore visible : clique la croix pour passer en tray (le symptome se mesure fenetre masquee)."
+            $hintShown = $true
+        }
+        if ($state -ne 'visible' -and $cpuCore -ge 0.5) { $hotStreak++ } else { $hotStreak = 0 }
+        if ($tick % 5 -eq 0) {
+            Write-Host ("  ... CPU {0:N2} coeur/s, fenetre {1}, attente {2}s" -f $cpuCore, $state, $tick)
+        }
+        if ($hotStreak -ge 2) { $symptomSeen = $true; break }
     }
-    if (-not $seen) { Write-Host "Symptome non observe pendant l'attente ; mesure quand meme." }
+    if ($symptomSeen) {
+        Write-Host "Symptome detecte, mesure en cours (ne rouvre pas la fenetre)."
+    } else {
+        Write-Host "Symptome non observe pendant l'attente (intermittent : reessaie un cycle croix -> tray) ; mesure quand meme."
+    }
 }
 
 # --- Mesure --------------------------------------------------------------
@@ -269,12 +314,18 @@ Write-Host "  nom vide + autre module   -> thread interne de bibliotheque (winit
 $diagLog = Join-Path $env:APPDATA 'LivePaper\diag.log'
 $diagLines = @()
 if (Test-Path $diagLog) {
+    $diagAge = ((Get-Date) - (Get-Item $diagLog).LastWriteTime).TotalSeconds
+    if ($diagAge -gt 120) {
+        Write-Host ("ATTENTION : diag.log date de {0:N0} s : les compteurs ne tournent pas dans ce build (relancer via cargo run --release avec LIVEPAPER_DIAG=1, pas un ancien .exe)." -f $diagAge)
+    }
     $diagLines = @(Get-Content $diagLog -Tail 6)
     Write-Host "== diag.log (6 dernieres lignes) =="
     foreach ($line in $diagLines) { Write-Host "  $line" }
 } else {
     Write-Host "diag.log absent (relancer avec `$env:LIVEPAPER_DIAG='1' pour les compteurs)."
 }
+$windowStateAtMeasure = Get-WindowState
+Write-Host "Etat de la fenetre pendant la mesure : $windowStateAtMeasure"
 
 # --- JSON -----------------------------------------------------------------
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
@@ -282,6 +333,11 @@ $outPath = Join-Path (Get-Location) "diag-threads-$stamp.json"
 $report = [pscustomobject]@{
     generated_at   = (Get-Date).ToString('o')
     pid            = $app.Id
+    exe_path       = $exePath
+    process_start  = $app.StartTime.ToString('o')
+    instances      = $instances.Count
+    window_state   = $windowStateAtMeasure
+    symptom_seen   = $symptomSeen
     seconds        = $Seconds
     cores          = $cores
     process_cpu_pct = $procPct
